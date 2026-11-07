@@ -1,0 +1,439 @@
+<mxGraphModel dx="1422" dy="762" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2000" pageHeight="1100" math="0" shadow="0">
+  <root>
+    <mxCell id="0" />
+    <mxCell id="1" parent="0" />
+
+    <!-- ===== TITLE ===== -->
+    <mxCell id="title" value="SOTIF-Oriented Perception Supervisor — Detailed Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=15;fontStyle=1;fontColor=#1a1a1a;" vertex="1" parent="1">
+      <mxGeometry x="400" y="10" width="1100" height="35" as="geometry" />
+    </mxCell>
+
+    <!-- ===== INPUT ===== -->
+    <mxCell id="10" value="Front-Camera&#xa;Frame / Video" style="shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=10;direction=south;" vertex="1" parent="1">
+      <mxGeometry x="30" y="320" width="120" height="70" as="geometry" />
+    </mxCell>
+
+    <mxCell id="11" value="Frame Preprocessing&#xa;&#xa;Resize: 256×512&#xa;ImageNet Normalize&#xa;μ=[0.485,0.456,0.406]&#xa;σ=[0.229,0.224,0.225]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#555555;fontSize=9;fontColor=#333333;verticalAlign=middle;" vertex="1" parent="1">
+      <mxGeometry x="190" y="305" width="155" height="95" as="geometry" />
+    </mxCell>
+
+    <!-- ===== BRANCH A BACKGROUND ===== -->
+    <mxCell id="bg_a" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EBF3FB;strokeColor=#6c8ebf;opacity=40;dashed=0;" vertex="1" parent="1">
+      <mxGeometry x="185" y="60" width="940" height="230" as="geometry" />
+    </mxCell>
+    <mxCell id="bg_a_label" value="BRANCH A — Scene-Level Domain-Shift Monitor (Visual Familiarity)" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=top;whiteSpace=wrap;rounded=0;fontSize=11;fontStyle=1;fontColor=#0050A0;" vertex="1" parent="1">
+      <mxGeometry x="185" y="62" width="940" height="22" as="geometry" />
+    </mxCell>
+
+    <!-- ===== BRANCH B BACKGROUND ===== -->
+    <mxCell id="bg_b" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EAF7EA;strokeColor=#82b366;opacity=40;dashed=0;" vertex="1" parent="1">
+      <mxGeometry x="185" y="515" width="940" height="340" as="geometry" />
+    </mxCell>
+    <mxCell id="bg_b_label" value="BRANCH B — Object Detection + Object-Level Classification-Consistency Monitor" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=top;whiteSpace=wrap;rounded=0;fontSize=11;fontStyle=1;fontColor=#006600;" vertex="1" parent="1">
+      <mxGeometry x="185" y="517" width="940" height="22" as="geometry" />
+    </mxCell>
+
+    <!-- ===== SUPERVISOR BACKGROUND ===== -->
+    <mxCell id="bg_sup" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3EFF8;strokeColor=#9673a6;opacity=40;" vertex="1" parent="1">
+      <mxGeometry x="1160" y="60" width="230" height="730" as="geometry" />
+    </mxCell>
+    <mxCell id="bg_sup_label" value="Supervisory Decision Layer" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=top;whiteSpace=wrap;rounded=0;fontSize=11;fontStyle=1;fontColor=#6600AA;" vertex="1" parent="1">
+      <mxGeometry x="1160" y="62" width="230" height="22" as="geometry" />
+    </mxCell>
+
+    <!-- ===== BRANCH A: SCENE MONITOR ===== -->
+
+    <!-- ResNet-50 -->
+    <mxCell id="20" value="ResNet-50&#xa;(Frozen, Pretrained ImageNet)&#xa;Layers: stem + res1–res4 + GAP&#xa;No classifier head" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="380" y="95" width="175" height="80" as="geometry" />
+    </mxCell>
+
+    <!-- GAP / feature vector -->
+    <mxCell id="21" value="Global Average Pooling&#xa;→ 2048-D Feature Vector&#xa;z_scene = GAP(ResNet(x))" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="590" y="108" width="165" height="60" as="geometry" />
+    </mxCell>
+
+    <!-- β-VAE outer box -->
+    <mxCell id="22" value="β-VAE  (β=0.001, latent_dim=32)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#cfe2f3;strokeColor=#6c8ebf;fontSize=9;fontStyle=1;verticalAlign=top;" vertex="1" parent="1">
+      <mxGeometry x="785" y="85" width="230" height="190" as="geometry" />
+    </mxCell>
+
+    <!-- Encoder -->
+    <mxCell id="23" value="Encoder&#xa;Linear 2048→512, BN, SiLU&#xa;Linear 512→128, BN, SiLU&#xa;→ μ (32-D), logvar (32-D)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=8;" vertex="1" parent="1">
+      <mxGeometry x="795" y="110" width="200" height="65" as="geometry" />
+    </mxCell>
+
+    <!-- Latent -->
+    <mxCell id="24" value="Latent z = μ + σ·ε&#xa;32-D  (eval: z = μ)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="810" y="183" width="180" height="45" as="geometry" />
+    </mxCell>
+
+    <!-- Decoder -->
+    <mxCell id="25" value="Decoder&#xa;Linear 32→128, BN, SiLU&#xa;Linear 128→512, BN, SiLU&#xa;Linear 512→2048 → x̂" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=8;" vertex="1" parent="1">
+      <mxGeometry x="795" y="236" width="200" height="30" as="geometry" />
+    </mxCell>
+
+    <!-- MSE Score -->
+    <mxCell id="26" value="Reconstruction MSE&#xa;score_mse = mean((x̂ − x)²)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d6b656;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="1050" y="95" width="165" height="50" as="geometry" />
+    </mxCell>
+
+    <!-- Mahalanobis Score -->
+    <mxCell id="27" value="Latent Mahalanobis Distance&#xa;D_M = √((μ−μ₀)ᵀΣ⁻¹(μ−μ₀))" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d6b656;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="1050" y="160" width="165" height="50" as="geometry" />
+    </mxCell>
+
+    <!-- KL Divergence -->
+    <mxCell id="28" value="KL Divergence [diagnostic]&#xa;D_KL(q(z|x) ‖ p(z))" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;dashed=1;" vertex="1" parent="1">
+      <mxGeometry x="1050" y="225" width="165" height="45" as="geometry" />
+    </mxCell>
+
+    <!-- A2D2 training data -->
+    <mxCell id="100" value="Training Data: A2D2&#xa;Nominal driving sequences&#xa;Recording-level split&#xa;Train / Val / Calibrate / Test" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontSize=8;dashed=1;fontStyle=2;fontColor=#555555;" vertex="1" parent="1">
+      <mxGeometry x="200" y="100" width="155" height="65" as="geometry" />
+    </mxCell>
+
+    <!-- Calibration reference stats -->
+    <mxCell id="101" value="Calibration: μ₀, Σ₀&#xa;95th pct threshold τ_mse&#xa;95th pct threshold τ_dm" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontSize=8;dashed=1;fontStyle=2;fontColor=#555555;" vertex="1" parent="1">
+      <mxGeometry x="785" y="290" width="170" height="55" as="geometry" />
+    </mxCell>
+
+    <!-- Temporal filter scene -->
+    <mxCell id="30" value="Temporal Smoothing&#xa;5-frame sliding window&#xa;filtered_score = mean(buffer)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="1050" y="290" width="165" height="55" as="geometry" />
+    </mxCell>
+
+    <!-- ===== BRANCH B: YOLO ===== -->
+
+    <!-- YOLO detector -->
+    <mxCell id="50" value="YOLO11n Detector&#xa;conf=0.25, IoU NMS=0.45&#xa;imgsz=640" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="380" y="555" width="165" height="65" as="geometry" />
+    </mxCell>
+
+    <!-- Per-object detections -->
+    <mxCell id="51" value="Per-Object Detections&#xa;• class_id, class_name&#xa;• confidence score&#xa;• bbox [x1,y1,x2,y2]&#xa;• [ByteTrack ID — planned]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="580" y="540" width="170" height="95" as="geometry" />
+    </mxCell>
+
+    <!-- Frame aggregates -->
+    <mxCell id="52" value="Frame-Level Aggregates&#xa;• num_detections&#xa;• mean_confidence&#xa;• max_confidence&#xa;• class distribution" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="580" y="650" width="170" height="90" as="geometry" />
+    </mxCell>
+
+    <!-- Detection quality evidence -->
+    <mxCell id="66" value="detection_quality_evidence&#xa;{frame_conf_stats,&#xa;detection_count, trends}" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="580" y="756" width="170" height="65" as="geometry" />
+    </mxCell>
+
+    <!-- ===== OBJECT-LEVEL MONITOR ===== -->
+
+    <!-- Class filter diamond -->
+    <mxCell id="60" value="Class Filter&#xa;predicted_class == 'person'?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d6b656;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="783" y="548" width="185" height="85" as="geometry" />
+    </mxCell>
+
+    <!-- Other classes note -->
+    <mxCell id="61" value="Other Classes&#xa;(future extension)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontSize=9;dashed=1;fontStyle=2;fontColor=#888888;" vertex="1" parent="1">
+      <mxGeometry x="793" y="653" width="150" height="45" as="geometry" />
+    </mxCell>
+
+    <!-- Crop bbox -->
+    <mxCell id="62" value="Crop Bounding Box&#xa;from Frame&#xa;(YOLO predicted box)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d6b656;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="1000" y="548" width="155" height="60" as="geometry" />
+    </mxCell>
+
+    <!-- ResNet Layer3 for crops -->
+    <mxCell id="63" value="ResNet-50 Layer3 Features&#xa;(Frozen, same backbone)&#xa;Spatial → fixed-dim vector&#xa;[no GAP — preserves shape info]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d6b656;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="1000" y="628" width="165" height="70" as="geometry" />
+    </mxCell>
+
+    <!-- Person Mahalanobis -->
+    <mxCell id="64" value="Person-Class Mahalanobis&#xa;D_person(z_crop, μ_person, Σ_person)&#xa;High distance → inconsistent" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d6b656;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="1000" y="718" width="165" height="65" as="geometry" />
+    </mxCell>
+
+    <!-- Object consistency evidence -->
+    <mxCell id="65" value="object_consistency_evidence&#xa;{consistency_score,&#xa;classification_inconsistency_flag}" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="1000" y="800" width="165" height="55" as="geometry" />
+    </mxCell>
+
+    <!-- BDD100K training data -->
+    <mxCell id="102" value="Training Data: BDD100K&#xa;Ground-truth person crops&#xa;Sequence-level split&#xa;(driving-camera domain)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontSize=8;dashed=1;fontStyle=2;fontColor=#555555;" vertex="1" parent="1">
+      <mxGeometry x="200" y="660" width="155" height="70" as="geometry" />
+    </mxCell>
+
+    <!-- Person distribution -->
+    <mxCell id="103" value="Person Reference Distribution&#xa;μ_person (mean feature vector)&#xa;Σ_person (covariance, regularized)&#xa;τ_person threshold (calibration)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontSize=8;dashed=1;fontStyle=2;fontColor=#555555;" vertex="1" parent="1">
+      <mxGeometry x="200" y="760" width="175" height="70" as="geometry" />
+    </mxCell>
+
+    <!-- ===== SUPERVISOR ===== -->
+
+    <!-- Evidence aggregation -->
+    <mxCell id="80" value="Evidence Aggregation&#xa;&#xa;• scene_mse + scene_maha&#xa;• frame_conf + det_count&#xa;• object_consistency_score" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="1175" y="100" width="200" height="110" as="geometry" />
+    </mxCell>
+
+    <!-- Temporal filtering supervisor -->
+    <mxCell id="81" value="Temporal Filtering&#xa;5-frame sliding window&#xa;Scene-change reset logic" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="1175" y="235" width="200" height="60" as="geometry" />
+    </mxCell>
+
+    <!-- Safety relevance context -->
+    <mxCell id="82" value="Safety-Relevance Context&#xa;&#xa;• bbox in ego lane?&#xa;• box size → proximity proxy&#xa;• temporal persistence (N frames)&#xa;• object in vehicle path?" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=9;" vertex="1" parent="1">
+      <mxGeometry x="1175" y="320" width="200" height="110" as="geometry" />
+    </mxCell>
+
+    <!-- Calibrated decision logic -->
+    <mxCell id="83" value="Calibrated Decision Logic&#xa;Transparent rule-based fusion&#xa;&#xa;IF scene_high AND det_degraded&#xa;  → POTENTIAL_SAFETY_CONCERN&#xa;IF scene_high AND det_normal&#xa;  → SCENE_UNFAMILIAR&#xa;IF consistency_flag&#xa;  → OBJECT_CLASS_INCONSISTENCY&#xa;Thresholds from calibration split" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="1175" y="455" width="200" height="175" as="geometry" />
+    </mxCell>
+
+    <!-- ===== OUTPUTS ===== -->
+
+    <mxCell id="out_label" value="Supervisor Output States" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=10;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="1430" y="60" width="200" height="25" as="geometry" />
+    </mxCell>
+
+    <mxCell id="90" value="NOMINAL_EVIDENCE&#xa;No monitored concern detected" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="1430" y="100" width="200" height="55" as="geometry" />
+    </mxCell>
+
+    <mxCell id="91" value="SCENE_UNFAMILIAR&#xa;Visual domain shift detected&#xa;(weather / lighting / env change)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="1430" y="175" width="200" height="60" as="geometry" />
+    </mxCell>
+
+    <mxCell id="92" value="OBJECT_CLASS_INCONSISTENCY&#xa;Person detection atypical&#xa;for learned person distribution" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d6b656;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="1430" y="255" width="200" height="65" as="geometry" />
+    </mxCell>
+
+    <mxCell id="93" value="POTENTIAL_SAFETY_RELEVANT&#xa;_CONCERN&#xa;Combined evidence + spatial context&#xa;warrants attention" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="1430" y="340" width="200" height="75" as="geometry" />
+    </mxCell>
+
+    <mxCell id="94" value="MONITOR_UNCERTAIN&#xa;Incomplete / conflicting evidence&#xa;or outside validated range" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=9;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="1430" y="435" width="200" height="65" as="geometry" />
+    </mxCell>
+
+    <!-- ===== NOTES ===== -->
+    <mxCell id="note1" value="⚠ This output is a monitoring flag,&#xa;not a certified safety decision.&#xa;Cannot detect missed detections&#xa;(objects YOLO does not propose)." style="text;html=1;strokeColor=#b85450;fillColor=#fff0f0;align=left;verticalAlign=top;whiteSpace=wrap;rounded=1;fontSize=8;fontColor=#b85450;" vertex="1" parent="1">
+      <mxGeometry x="1430" y="530" width="200" height="75" as="geometry" />
+    </mxCell>
+
+    <!-- ===== EDGES ===== -->
+
+    <!-- Input → Preprocessing -->
+    <mxCell id="e1" value="" edge="1" source="10" target="11" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Preprocessing → ResNet-50 (scene branch - goes up) -->
+    <mxCell id="e2" value="" edge="1" source="11" target="20" parent="1">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="310" y="300" />
+          <mxPoint x="310" y="135" />
+        </Array>
+      </mxGeometry>
+    </mxCell>
+
+    <!-- Preprocessing → YOLO (object branch - goes down) -->
+    <mxCell id="e3" value="" edge="1" source="11" target="50" parent="1">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="310" y="400" />
+          <mxPoint x="310" y="587" />
+        </Array>
+      </mxGeometry>
+    </mxCell>
+
+    <!-- ResNet-50 → GAP -->
+    <mxCell id="e4" value="" edge="1" source="20" target="21" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- GAP → VAE Encoder -->
+    <mxCell id="e5" value="" edge="1" source="21" target="23" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Encoder → Latent -->
+    <mxCell id="e6" value="" edge="1" source="23" target="24" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Latent → Decoder -->
+    <mxCell id="e7" value="" edge="1" source="24" target="25" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Decoder → MSE score (x̂ → compare with x) -->
+    <mxCell id="e8" value="x̂ recon" edge="1" source="25" target="26" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Latent μ → Mahalanobis -->
+    <mxCell id="e9" value="μ" edge="1" source="24" target="27" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Latent → KL -->
+    <mxCell id="e10" value="μ,σ²" edge="1" source="24" target="28" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- MSE → Temporal filter -->
+    <mxCell id="e11" value="" edge="1" source="26" target="30" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Mahalanobis → Temporal filter -->
+    <mxCell id="e12" value="" edge="1" source="27" target="30" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Temporal filter → Supervisor evidence aggregation -->
+    <mxCell id="e13" value="scene_anomaly_evidence" edge="1" source="30" target="80" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- A2D2 training → VAE (dashed) -->
+    <mxCell id="e14" value="nominal training" style="dashed=1;endArrow=open;endFill=0;fontSize=8;fontStyle=2;" edge="1" source="100" target="22" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Calibration ref → Mahalanobis (dashed) -->
+    <mxCell id="e15" value="μ₀, Σ₀, τ" style="dashed=1;endArrow=open;endFill=0;fontSize=8;fontStyle=2;" edge="1" source="101" target="27" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- YOLO → per-object detections -->
+    <mxCell id="e16" value="" edge="1" source="50" target="51" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- YOLO → frame aggregates -->
+    <mxCell id="e17" value="" edge="1" source="50" target="52" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Frame aggregates → detection quality evidence -->
+    <mxCell id="e18" value="" edge="1" source="52" target="66" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Detection quality → supervisor -->
+    <mxCell id="e19" value="detection_quality_evidence" edge="1" source="66" target="80" parent="1">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="760" y="788" />
+          <mxPoint x="760" y="950" />
+          <mxPoint x="1130" y="950" />
+          <mxPoint x="1130" y="155" />
+        </Array>
+      </mxGeometry>
+    </mxCell>
+
+    <!-- Detections → class filter -->
+    <mxCell id="e20" value="" edge="1" source="51" target="60" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Class filter YES → crop -->
+    <mxCell id="e21" value="Yes (person)" edge="1" source="60" target="62" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Class filter NO → other -->
+    <mxCell id="e22" value="No" edge="1" source="60" target="61" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Crop → feature extractor -->
+    <mxCell id="e23" value="" edge="1" source="62" target="63" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Feature extractor → person Mahalanobis -->
+    <mxCell id="e24" value="" edge="1" source="63" target="64" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Person Mahalanobis → consistency evidence -->
+    <mxCell id="e25" value="" edge="1" source="64" target="65" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Consistency evidence → supervisor -->
+    <mxCell id="e26" value="object_consistency_evidence" edge="1" source="65" target="80" parent="1">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="1080" y="827" />
+          <mxPoint x="1140" y="827" />
+          <mxPoint x="1140" y="155" />
+        </Array>
+      </mxGeometry>
+    </mxCell>
+
+    <!-- BDD100K → person distribution (dashed) -->
+    <mxCell id="e27" value="GT person crops" style="dashed=1;endArrow=open;endFill=0;fontSize=8;fontStyle=2;" edge="1" source="102" target="103" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Person distribution → person Mahalanobis (dashed) -->
+    <mxCell id="e28" value="μ_person, Σ_person, τ" style="dashed=1;endArrow=open;endFill=0;fontSize=8;fontStyle=2;" edge="1" source="103" target="64" parent="1">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="287" y="795" />
+          <mxPoint x="287" y="750" />
+          <mxPoint x="1082" y="750" />
+        </Array>
+      </mxGeometry>
+    </mxCell>
+
+    <!-- ResNet-50 shared backbone to crop feature extractor (dashed) -->
+    <mxCell id="e29" value="shared frozen backbone" style="dashed=1;endArrow=open;endFill=0;fontSize=8;fontStyle=2;fontColor=#555555;" edge="1" source="20" target="63" parent="1">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="467" y="175" />
+          <mxPoint x="467" y="430" />
+          <mxPoint x="960" y="430" />
+          <mxPoint x="960" y="663" />
+        </Array>
+      </mxGeometry>
+    </mxCell>
+
+    <!-- Supervisor: aggregation → temporal -->
+    <mxCell id="e30" value="" edge="1" source="80" target="81" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Supervisor: temporal → safety context -->
+    <mxCell id="e31" value="" edge="1" source="81" target="82" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Supervisor: safety context → decision -->
+    <mxCell id="e32" value="" edge="1" source="82" target="83" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+    <!-- Decision → outputs -->
+    <mxCell id="e33" value="" edge="1" source="83" target="90" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+    <mxCell id="e34" value="" edge="1" source="83" target="91" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+    <mxCell id="e35" value="" edge="1" source="83" target="92" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+    <mxCell id="e36" value="" edge="1" source="83" target="93" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+    <mxCell id="e37" value="" edge="1" source="83" target="94" parent="1">
+      <mxGeometry relative="1" as="geometry" />
+    </mxCell>
+
+  </root>
+</mxGraphModel>

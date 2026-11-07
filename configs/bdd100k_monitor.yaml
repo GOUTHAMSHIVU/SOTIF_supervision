@@ -1,0 +1,88 @@
+# ==============================================================================
+# SOTIF Object-Level Monitor: BDD100K Person Classification Monitor
+# ==============================================================================
+
+monitor:
+  person_class_id: 3
+  person_class_name: "person"
+  yolo_person_class_id: 0     # COCO class ID — YOLO11n person = 0
+
+  # IoU threshold to decide if a YOLO person prediction matches a GT person box
+  iou_match_threshold: 0.50
+
+  # Feature extraction layer.  "gap" = original 2048-d GAP (poor for crops).
+  # "layer3_2x2" = layer3 → 2×2 spatial pool → 4096-d (better spatial structure).
+  # "layer3_gap" = layer3 → global pool → 1024-d.
+  feature_layer: "gap"
+  feature_dim: 2048
+
+  # Tikhonov regularization added to diagonal of covariance matrix
+  covariance_regularization: 1.0e-4
+
+  calibration:
+    # Percentile of correct-person Mahalanobis scores on val set → threshold
+    percentile: 95
+    # ROC-based alternative: threshold that achieves this TPR on val
+    target_tpr: 0.95
+
+# ------------------------------------------------------------------------------
+# BDD100K data paths
+# Override BDD100K_ROOT env-var or edit below.
+# ------------------------------------------------------------------------------
+data:
+  root: "${oc.env:BDD100K_ROOT,D:/SOTIF_supervision_workspace/data/raw/bdd100k_images_100k}"
+  images_train: "${data.root}/images/train"
+  images_val:   "${data.root}/images/val"
+  images_test:  "${data.root}/images/test"
+  labels_train: "${data.root}/labels/train"
+  labels_val:   "${data.root}/labels/val"
+  # BDD100K test has no public GT labels; leave empty to skip GT evaluation
+  labels_test:  ""
+  class_names:
+    - car
+    - truck
+    - bus
+    - person
+    - rider
+    - motorcycle
+    - bicycle
+    - traffic_light
+    - traffic_sign
+
+# ------------------------------------------------------------------------------
+# Output paths — all under STORAGE_ROOT/bdd100k_monitor
+# ------------------------------------------------------------------------------
+outputs:
+  root: "${oc.env:STORAGE_ROOT,D:/SOTIF_supervision_workspace}/bdd100k_monitor"
+  distribution_npz:  "${outputs.root}/person_distribution.npz"
+  calibration_npz:   "${outputs.root}/calibration.npz"
+  evaluation_dir:    "${outputs.root}/evaluation"
+  video_output_dir:  "${outputs.root}/video_runs"
+
+# ------------------------------------------------------------------------------
+# YOLO inference
+# ------------------------------------------------------------------------------
+yolo:
+  weights: "yolo11n.pt"
+  conf_threshold: 0.25
+  iou_threshold: 0.45
+  imgsz: 640
+  device: "auto"
+
+# ------------------------------------------------------------------------------
+# Feature extraction (ResNet-50 crop preprocessing)
+# ------------------------------------------------------------------------------
+features:
+  crop_size: 224
+  batch_size: 32
+  normalize_mean: [0.485, 0.456, 0.406]
+  normalize_std:  [0.229, 0.224, 0.225]
+  # Discard crops whose shortest side is below this threshold (pixels)
+  min_crop_px: 16
+
+# ------------------------------------------------------------------------------
+# Experiment tracking
+# ------------------------------------------------------------------------------
+mlflow:
+  enabled: false
+  experiment_name: "SOTIF_BDD100K_PersonMonitor"
