@@ -25,7 +25,7 @@ import cv2
 import numpy as np
 import torch
 
-from src.bdd100k.dataset import BDD100KSplit, filter_by_class
+from src.bdd100k.dataset import filter_by_class
 from src.bdd100k.crop_extractor import build_transform, extract_crops, batch_to_tensor
 from src.monitor.distribution import PersonDistribution
 from src.monitor.iou_matcher import MatchLabel, match_predictions
@@ -41,7 +41,7 @@ def evaluate_split(
     distribution: PersonDistribution,
     backbone,               # ResNet50FeatureExtractor (torch.nn.Module, frozen)
     yolo,                   # YOLOPerception instance
-    person_class_id: int = 3,       # BDD100K GT label ID for person
+    person_class_id: int = 3,       # GT label ID for person (BDD100K=3, A2D2=2)
     yolo_person_class_id: int = 0,  # YOLO/COCO class ID for person (COCO: 0=person)
     iou_threshold: float = 0.50,
     threshold: Optional[float] = None,
@@ -50,6 +50,8 @@ def evaluate_split(
     batch_size: int = 64,
     device: torch.device | None = None,
     max_images: int = 0,    # 0 = all
+    dataset_format: str = "bdd100k",   # "bdd100k" or "a2d2"
+    split_file: Optional[str | Path] = None,  # A2D2 only: path to split .txt file
 ) -> Tuple[dict, List[dict]]:
     """Run evaluation on one split.
 
@@ -65,8 +67,21 @@ def evaluate_split(
         std=(0.229, 0.224, 0.225),
     )
 
-    split = BDD100KSplit(images_dir, labels_dir)
-    logger.info("Evaluating %d images from %s", len(split), images_dir)
+    fmt = dataset_format.lower().strip()
+    if fmt == "a2d2":
+        from src.a2d2.dataset import A2D2Split
+        # images_dir / labels_dir are treated as ROOT dirs for A2D2;
+        # split_file restricts to specific sequences (pass val.txt for stages 12/13).
+        split = A2D2Split(
+            images_root=images_dir,
+            labels_root=labels_dir,
+            split_file=split_file if split_file else None,
+        )
+    else:  # bdd100k (default)
+        from src.bdd100k.dataset import BDD100KSplit
+        split = BDD100KSplit(images_dir, labels_dir)
+    logger.info("Evaluating %d images from %s  [format=%s]",
+                len(split), images_dir, fmt)
 
     all_scores: List[float] = []
     all_labels: List[int] = []

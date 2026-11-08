@@ -1,0 +1,132 @@
+# ==============================================================================
+# SOTIF Object-Level Monitor: A2D2 Person Classification Monitor
+# Second dataset evaluation — runs the same pipeline as BDD100K for comparison.
+# ==============================================================================
+
+# Tell the dataset factory which adapter to use
+dataset_format: "a2d2"
+
+monitor:
+  # A2D2 fixed class ordering (see src/a2d2/dataset.py → A2D2_CLASSES):
+  #   0: Car  1: Truck  2: Pedestrian  3: Cyclist  4: Motorcycle
+  #   5: VanSUV  6: Utility Vehicle  7: Bus  8: Trailer ...
+  person_class_id: 2           # A2D2 Pedestrian = class 2
+  person_class_name: "Pedestrian"
+  yolo_person_class_id: 0      # COCO class ID — YOLO11n person = 0 (unchanged)
+
+  iou_match_threshold: 0.50
+
+  # GAP (2048-d) chosen for A2D2 — fewer crops than BDD100K so lower
+  # dimensional features before PCA reduce noise. With PCA to 128-d this
+  # gives 3270/128 ≈ 25x overdetermination.
+  feature_layer: "layer3_2x2"
+  feature_dim: 4096
+
+  covariance_regularization: 1.0e-4
+
+  # PCA dimensionality reduction before Gaussian fit.
+  # A2D2 has ~2600 train pedestrian crops — too few for 2048-d or 4096-d.
+  # With pca_components=128: overdetermination = 2600/128 ≈ 20x  (good)
+  # Set to 0 or remove this line to disable PCA (BDD100K-style full-dim fit).
+  pca_components: 128
+
+  calibration:
+    percentile: 95
+    target_tpr: 0.95
+
+# ------------------------------------------------------------------------------
+# A2D2 data paths
+# The A2D2 dataset has no official train/val split; we split by drive sequence.
+# Set STORAGE_ROOT or edit paths below.
+#
+# Expected directory layout:
+#   <root>/
+#     camera/cam_front_center/   ← all front-center images (.jpg)
+#     label3D/cam_front_center/  ← all label3D JSON files
+#     splits/
+#       train.txt                ← image filenames for training split
+#       val.txt                  ← image filenames for validation split
+#
+# Run `python scripts/a2d2_make_splits.py` to generate train.txt / val.txt.
+# ------------------------------------------------------------------------------
+data:
+  # Actual layout on disk:
+  #   images: {images_root}/{seq_id}/camera/cam_front_center/*.jpg
+  #   labels: {labels_root}/{seq_id}/label3D/cam_front_center/*.json
+  #
+  # where seq_id looks like "20180807_145028"
+  #
+  images_root: "${oc.env:A2D2_ROOT,D:/SOTIF_supervision_workspace/data/raw/a2d2}"
+  labels_root: "${oc.env:A2D2_LABELS_ROOT,D:/SOTIF_supervision_workspace/data/raw/a2d2/a2d2_labels_front}"
+
+  # images_train / images_val → both point to images_root; the split_file
+  # controls which sequences go into train vs val.
+  images_train: "${data.images_root}"
+  images_val:   "${data.images_root}"
+  labels_train: "${data.labels_root}"
+  labels_val:   "${data.labels_root}"
+
+  # Split files — one sequence ID per line (e.g. "20180807_145028").
+  # Generate with: python scripts/a2d2_scan_labels.py --write-splits
+  #
+  # Three-split design (scientifically clean):
+  #   Stage 11  → split_file_train: "" = ALL sequences for max crops
+  #   Stage 12  → split_file_cal   (threshold calibration — never seen by Stage 13)
+  #   Stage 13  → split_file_test  (final unbiased AUROC — reported in dissertation)
+  split_file_train: ""                                    # all sequences for Stage 11
+  split_file_cal:   "${data.images_root}/splits/cal.txt"  # Stage 12 only
+  split_file_test:  "${data.images_root}/splits/test.txt" # Stage 13 only
+
+  # Annotation quality filters — skip heavily occluded / truncated boxes
+  max_occlusion:  2.0     # 0=fully visible  3=almost fully occluded (keep 0,1,2)
+  max_truncation: 2.0     # 0=not truncated   2=heavily truncated    (keep 0,1,2)
+
+  class_names:
+    - Car               # 0
+    - Truck             # 1
+    - Pedestrian        # 2  ← person
+    - Cyclist           # 3
+    - Motorcycle        # 4
+    - VanSUV            # 5
+    - Utility Vehicle   # 6
+    - Bus               # 7
+    - Trailer           # 8
+    - Emergency Vehicle # 9
+    - Animal            # 10
+
+# ------------------------------------------------------------------------------
+# Output paths — separate from BDD100K so results never overwrite each other
+# ------------------------------------------------------------------------------
+outputs:
+  root: "${oc.env:STORAGE_ROOT,D:/SOTIF_supervision_workspace}/a2d2_monitor"
+  distribution_npz:  "${outputs.root}/person_distribution.npz"
+  calibration_npz:   "${outputs.root}/calibration.npz"
+  evaluation_dir:    "${outputs.root}/evaluation"
+  video_output_dir:  "${outputs.root}/video_runs"
+
+# ------------------------------------------------------------------------------
+# YOLO inference  (identical to BDD100K — same model, same thresholds)
+# ------------------------------------------------------------------------------
+yolo:
+  weights: "yolo11n.pt"
+  conf_threshold: 0.25
+  iou_threshold: 0.45
+  imgsz: 640
+  device: "auto"
+
+# ------------------------------------------------------------------------------
+# Feature extraction  (identical to BDD100K for fair comparison)
+# ------------------------------------------------------------------------------
+features:
+  crop_size: 224
+  batch_size: 32
+  normalize_mean: [0.485, 0.456, 0.406]
+  normalize_std:  [0.229, 0.224, 0.225]
+  min_crop_px: 16
+
+# ------------------------------------------------------------------------------
+# Experiment tracking
+# ------------------------------------------------------------------------------
+mlflow:
+  enabled: false
+  experiment_name: "SOTIF_A2D2_PersonMonitor"

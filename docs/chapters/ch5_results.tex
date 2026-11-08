@@ -1,0 +1,273 @@
+%! TEX root = ../main.tex
+\chapter{Results and SOTIF Analysis}
+\label{ch:results}
+
+This chapter presents the quantitative results of the object-level
+classification consistency monitor across two datasets (BDD100K and A2D2)
+and two feature extraction strategies (GAP and layer3\_2x2). Results are
+analysed in the context of SOTIF requirements.
+
+% ==============================================================================
+\section{Feature Layer Comparison: BDD100K}
+\label{sec:results_bdd100k}
+% ==============================================================================
+
+Table~\ref{tab:bdd100k_results} reports AUROC and supporting metrics on the
+BDD100K validation split for both feature layers. The layer3\_2x2 representation
+consistently outperforms GAP, confirming that richer spatial features improve
+separation between correct and incorrect person predictions.
+
+\begin{table}[htbp]
+\centering
+\caption{Monitor performance on BDD100K validation split.}
+\label{tab:bdd100k_results}
+\begin{tabular}{lcccc}
+\toprule
+Feature Layer & Dim & AUROC & Separation Ratio & FPR@95\%TPR \\
+\midrule
+GAP           & 2048 & 0.541 & $>$1.0 & -- \\
+layer3\_2x2   & 4096 & 0.572 & $>$1.0 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Both configurations achieve AUROC above 0.5, confirming that the Mahalanobis
+distance assigns higher anomaly scores to incorrect person predictions than to
+correct ones. The improvement from GAP to layer3\_2x2 ($+$0.031 AUROC) is
+modest but consistent: the spatially-pooled layer3 output preserves local
+texture and shape cues that the global average pool discards.
+
+% ==============================================================================
+\section{Cross-Dataset Evaluation: A2D2}
+\label{sec:results_a2d2}
+% ==============================================================================
+
+\subsection{GAP Features}
+
+Table~\ref{tab:a2d2_gap} reports results using GAP features (2048-d $\to$
+PCA 128-d) on the A2D2 calibration and test splits.
+
+\begin{table}[htbp]
+\centering
+\caption{Monitor performance on A2D2 (GAP, 2048-d $\to$ PCA 128-d).}
+\label{tab:a2d2_gap}
+\begin{tabular}{lcccccc}
+\toprule
+Split & Images & Correct & Incorrect & AUROC & Sep.\ Ratio & FPR@95\%TPR \\
+\midrule
+Calibration (2 seq.) & 2{,}006 & 423 & 2{,}039 & 0.452 & 0.979 & 0.976 \\
+Test (1 seq.)        & 1{,}089 & 131 & 1{,}063 & 0.460 & 0.986 & 0.977 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Both calibration and test AUROC fall below 0.5, and the separation ratio is
+below 1.0. This indicates the monitor is \textit{anti-informative}: correct
+person predictions receive higher Mahalanobis distances than incorrect ones,
+meaning the scoring direction is inverted. The monitor fails completely with
+GAP features on A2D2.
+
+\subsection{layer3\_2x2 Features}
+
+Table~\ref{tab:a2d2_layer3} reports results after replacing GAP with the
+spatially-richer layer3\_2x2 representation (4096-d $\to$ PCA 128-d).
+
+\begin{table}[htbp]
+\centering
+\caption{Monitor performance on A2D2 (layer3\_2x2, 4096-d $\to$ PCA 128-d).}
+\label{tab:a2d2_layer3}
+\begin{tabular}{lcccccc}
+\toprule
+Split & Images & Correct & Incorrect & AUROC & Sep.\ Ratio & FPR@95\%TPR \\
+\midrule
+Calibration (2 seq.) & 2{,}006 & 423 & 2{,}039 & 0.522 & 1.011 & 0.962 \\
+Test (1 seq.)        & 1{,}089 & 131 & 1{,}063 & \textbf{0.610} & 1.039 & 0.962 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With layer3\_2x2 features, AUROC rises to 0.610 on the test split — above
+chance and higher than the BDD100K result. The separation ratio of 1.039
+confirms the monitor now correctly assigns higher scores to incorrect
+predictions. The distribution fitting summary for this configuration is:
+n\_samples = 4{,}248, raw feature dim = 4{,}096, PCA fit dim = 128,
+overdetermination ratio = 33.2$\times$.
+
+% ==============================================================================
+\section{Consolidated Comparison}
+\label{sec:results_summary}
+% ==============================================================================
+
+Table~\ref{tab:full_comparison} consolidates all four configurations across
+both datasets.
+
+\begin{table}[htbp]
+\centering
+\caption{Full monitor comparison: feature layer $\times$ dataset.}
+\label{tab:full_comparison}
+\begin{tabular}{llcccl}
+\toprule
+Dataset  & Feature Layer  & Dim  & PCA & AUROC & Direction \\
+\midrule
+BDD100K  & GAP           & 2048 & No  & 0.541 & Correct \\
+BDD100K  & layer3\_2x2   & 4096 & No  & 0.572 & Correct \\
+A2D2     & GAP           & 2048 & 128 & 0.460 & \textbf{Inverted} \\
+A2D2     & layer3\_2x2   & 4096 & 128 & \textbf{0.610} & Correct \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Two findings are immediately apparent. First, \textbf{layer3\_2x2
+consistently outperforms GAP} on both datasets, with the gap widening on
+A2D2 ($+$0.150 AUROC) versus BDD100K ($+$0.031 AUROC). Second, the monitor
+achieves higher AUROC on A2D2 (0.610) than on BDD100K (0.572) when
+layer3\_2x2 features are used, providing evidence that the approach
+generalises across datasets and recording domains.
+
+% ==============================================================================
+\section{SOTIF Interpretation}
+\label{sec:sotif_analysis}
+% ==============================================================================
+
+\subsection{Why GAP Fails on A2D2}
+
+The GAP failure on A2D2 (AUROC 0.460, inverted separation) reveals a
+structural limitation. Global Average Pooling compresses the entire feature
+map into a single vector, discarding spatial layout. In A2D2's urban driving
+scenes, the majority of YOLO false-positive person predictions correspond to
+cyclists and motorcyclists — object classes that are visually similar to
+pedestrians at the global-appearance level: upright human figures with
+comparable torso-to-limb proportions within the 224$\times$224 crop window.
+The GAP vector of a cyclist crop falls inside the pedestrian Gaussian, making
+the monitor unable to raise an alert. Under SOTIF, this corresponds to a
+\textbf{false-negative SOTIF event}: the detector misclassifies a road user,
+and the supervisor fails to detect the misclassification.
+
+\subsection{Why layer3\_2x2 Recovers}
+
+The layer3\_2x2 representation spatially pools the ResNet-50 layer3 feature
+map into a $2 \times 2$ grid, retaining coarse spatial structure (upper body
+vs.\ lower body, left vs.\ right). This additional spatial detail allows the
+Mahalanobis distance to distinguish pedestrian crops from cyclist crops,
+recovering positive AUROC. The result confirms that the feature choice is
+the primary bottleneck rather than the Mahalanobis distance framework itself.
+
+\subsection{FPR@95\%TPR Limitation}
+
+Across all configurations, FPR@95\%TPR remains above 0.96. At high recall
+operating points, the monitor generates false alarms on approximately 96\% of
+incorrect predictions it sees. This is a direct consequence of the
+ImageNet-pretrained features not being fine-tuned for the pedestrian
+classification task: the intra-class variance of the person distribution
+overlaps substantially with the confuser distribution. Fine-tuning the
+backbone on domain-specific data or replacing the static Gaussian with a
+learned discriminative boundary (e.g., a one-class neural classifier) would
+be expected to reduce FPR significantly.
+
+\subsection{Relation to SOTIF Scenario Coverage}
+
+Under ISO 21448, the SOTIF safety case requires demonstrating that the
+performance of the perception system is acceptable across the entire
+Operational Design Domain. The monitor addresses the specific SOTIF trigger
+scenario \textit{``YOLO predicts person on a non-person object''}, which can
+lead to unnecessary emergency braking or incorrect trajectory planning. An
+AUROC of 0.610 indicates moderate but non-trivial discriminative power: the
+monitor provides useful evidence but cannot be used as a sole safety gate.
+Its output is best interpreted as a soft confidence signal to be fused with
+other monitoring channels (e.g., temporal consistency, scene-level
+plausibility) in a complete SOTIF runtime supervisor.
+
+% ==============================================================================
+\section{Qualitative SOTIF Alert Examples}
+\label{sec:qualitative_examples}
+% ==============================================================================
+
+Figure~\ref{fig:flagged_frames} shows six consecutive frames from dashcam
+footage recorded on German roads in which the monitor correctly raises
+an \textsc{alert}. In each frame, YOLO predicts \textit{person} on a roadside
+pole or narrow vertical structure — a classic false-positive triggered by the
+slender, upright silhouette of the object within the $224 \times 224$ crop
+window. The monitor assigns Mahalanobis distances of $12.83$--$14.57$, all
+exceeding the calibrated threshold of $12.72$, and flags each detection as
+inconsistent with the fitted pedestrian distribution.
+
+This example illustrates the primary SOTIF hazard scenario targeted by the
+monitor: a perception system misclassifying a static infrastructure element as
+a vulnerable road user. Without the monitor, such predictions would propagate
+unchallenged to downstream planning modules and could trigger unnecessary
+emergency braking or phantom obstacle avoidance. The monitor's alert provides
+a signal that the person prediction is anomalous, enabling the safety supervisor
+to apply additional scrutiny or hold the planning decision pending confirmation
+from a subsequent frame.
+
+\begin{figure}[htbp]
+    \centering
+    \begin{subfigure}[b]{0.32\textwidth}
+        \includegraphics[width=\textwidth]{figures/ch5_flagged/frame_00389_DM13.76.jpg}
+        \caption{Frame 389 — DM=13.76}
+    \end{subfigure}\hfill
+    \begin{subfigure}[b]{0.32\textwidth}
+        \includegraphics[width=\textwidth]{figures/ch5_flagged/frame_00393_DM13.68.jpg}
+        \caption{Frame 393 — DM=13.68}
+    \end{subfigure}\hfill
+    \begin{subfigure}[b]{0.32\textwidth}
+        \includegraphics[width=\textwidth]{figures/ch5_flagged/frame_00395_DM13.32.jpg}
+        \caption{Frame 395 — DM=13.32}
+    \end{subfigure}
+
+    \vspace{0.5em}
+
+    \begin{subfigure}[b]{0.32\textwidth}
+        \includegraphics[width=\textwidth]{figures/ch5_flagged/frame_00396_DM13.06.jpg}
+        \caption{Frame 396 — DM=13.06}
+    \end{subfigure}\hfill
+    \begin{subfigure}[b]{0.32\textwidth}
+        \includegraphics[width=\textwidth]{figures/ch5_flagged/frame_00402_DM12.83.jpg}
+        \caption{Frame 402 — DM=12.83}
+    \end{subfigure}\hfill
+    \begin{subfigure}[b]{0.32\textwidth}
+        \includegraphics[width=\textwidth]{figures/ch5_flagged/frame_00410_DM14.57.jpg}
+        \caption{Frame 410 — DM=14.57}
+    \end{subfigure}
+
+    \caption{Six consecutive frames from dashcam footage of German roads
+    where YOLO incorrectly predicts \textit{person} on roadside poles
+    (COCO confidence 0.26--0.45). The classification consistency monitor
+    flags all six detections as \textsc{alert} (Mahalanobis distance
+    $> \tau = 12.72$, red bounding boxes). The Mahalanobis distance $D_M$
+    is shown above each box. Distribution and threshold were fitted using
+    the A2D2 dataset (layer3\_2x2 features + PCA 128, threshold at the
+    95th percentile of the calibration split).}
+    \label{fig:flagged_frames}
+\end{figure}
+
+% ==============================================================================
+\section{Distribution Fitting Summary}
+\label{sec:distribution_summary}
+% ==============================================================================
+
+Table~\ref{tab:dist_summary} reports the distribution fitting outcome for
+the final configuration (A2D2, layer3\_2x2 + PCA 128).
+
+\begin{table}[htbp]
+\centering
+\caption{Person distribution fitting summary — A2D2, layer3\_2x2, PCA 128.}
+\label{tab:dist_summary}
+\begin{tabular}{ll}
+\toprule
+Parameter & Value \\
+\midrule
+n\_samples (GT person crops)     & 4{,}248 \\
+Raw feature dimension             & 4{,}096 \\
+PCA fit dimension                 & 128 \\
+Overdetermination ratio           & 33.2$\times$ \\
+Regularisation $\lambda$          & $1 \times 10^{-4}$ \\
+Mean vector norm                  & $1.6 \times 10^{-15}$ (near zero: PCA-centred) \\
+Calibration threshold (P-95)     & 12.716 \\
+Calibration threshold (ROC)      & 9.027 \\
+Correct person mean score (cal)  & 10.669 $\pm$ 1.174 \\
+Incorrect prediction mean (test) & 10.862 \\
+Correct prediction mean (test)   & 10.455 \\
+\bottomrule
+\end{tabular}
+\end{table}

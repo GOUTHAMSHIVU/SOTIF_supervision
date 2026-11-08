@@ -1,0 +1,259 @@
+%! TEX root = ../main.tex
+\chapter{Experimental Methodology}
+\label{ch:methodology}
+
+This chapter describes the full design and implementation of the object-level
+classification consistency monitor, covering datasets, pipeline architecture,
+feature extraction strategy, distribution fitting, threshold calibration, and
+evaluation protocol.
+
+% ==============================================================================
+\section{System Architecture Overview}
+% ==============================================================================
+
+The monitor is a post-hoc, object-level consistency supervisor that operates
+alongside a frozen YOLOv11 detector without modifying any perception model weights.
+For every frame, the pipeline executes the following stages:
+
+\begin{enumerate}
+    \item \textbf{Detection.} YOLOv11n~\cite{yolo11} produces bounding boxes,
+          class labels, and confidence scores for all objects in the frame.
+    \item \textbf{Person crop extraction.} All bounding boxes predicted as
+          \textit{person} (COCO class~0) are cropped from the original frame
+          and resized to $224 \times 224$ pixels.
+    \item \textbf{Feature extraction.} Each crop is passed through a frozen,
+          ImageNet-pretrained ResNet-50 backbone. Two feature layers are
+          evaluated: (a) the Global Average Pooling output (\texttt{gap},
+          2048-d) and (b) the spatially-pooled \texttt{layer3} output
+          (\texttt{layer3\_2x2}, $4096$-d). No fine-tuning is performed.
+    \item \textbf{Mahalanobis scoring.} The feature vector is scored against
+          a fitted multivariate Gaussian distribution:
+          \begin{equation}
+              D_M(\mathbf{z}) = \sqrt{(\mathbf{z} - \boldsymbol{\mu})^\top
+              \boldsymbol{\Sigma}^{-1} (\mathbf{z} - \boldsymbol{\mu})}
+              \label{eq:mahalanobis_monitor}
+          \end{equation}
+          where $\boldsymbol{\mu}$ and $\boldsymbol{\Sigma}$ are the empirical
+          mean and regularised covariance of GT person crops from the training
+          split.
+    \item \textbf{Alerting.} If $D_M(\mathbf{z}) > \tau$ (calibrated
+          threshold), the detection is flagged as a potential SOTIF hazard:
+          a person-class prediction whose visual appearance is inconsistent
+          with the known person distribution.
+\end{enumerate}
+
+% ==============================================================================
+\section{Datasets}
+\label{sec:datasets}
+% ==============================================================================
+
+The monitor is evaluated on two independent driving datasets to assess
+cross-domain generalisability.
+
+\subsection{BDD100K}
+BDD100K~\cite{yu2020bdd100k} is a large-scale diverse driving dataset recorded
+across the United States. Labels are provided in YOLO normalised text format
+with nine object classes; person corresponds to class index~3. The standard
+training split ($\sim$70\,000 images) is used for distribution fitting, and
+the validation split ($\sim$10\,000 images) is used for calibration and
+evaluation.
+
+\subsection{A2D2}
+The Audi Autonomous Driving Dataset (A2D2)~\cite{geyer2020a2d2} provides
+front-camera sequences recorded in Germany. Labels are stored as JSON files
+(label3D format) with string class names; \textit{Pedestrian} is mapped to
+class index~2. After applying quality filters of occlusion~$\leq 2$ and
+truncation~$\leq 2$ (on a 0--3 scale), the dataset yields 4{,}249
+GT pedestrian bounding boxes across 23 drive sequences and 12{,}497 frames.
+Because the dataset is smaller than BDD100K, PCA dimensionality reduction is
+applied before Gaussian fitting (Section~\ref{sec:pca}).
+
+\paragraph{A2D2 per-sequence pedestrian density.}
+Table~\ref{tab:a2d2_sequences} reports the pedestrian count per sequence
+after filtering. Pedestrian density varies substantially: three September~2018
+sequences account for the majority of annotated pedestrians, while November
+and December sequences contain sparse or zero pedestrian annotations. This
+imbalance motivates the pedestrian-count-balanced split strategy described in
+Section~\ref{sec:split}.
+
+\begin{table}[htbp]
+\centering
+\caption{A2D2 sequence summary (front-camera, occ~$\leq 2$, trunc~$\leq 2$).}
+\label{tab:a2d2_sequences}
+\begin{tabular}{lrrr}
+\toprule
+Sequence ID & Frames & GT Pedestrians & Frames with $\geq 1$ person \\
+\midrule
+20180807\_145028 &  942 & 275 & 167 (18\%) \\
+20180810\_142822 &  563 & 300 & 145 (26\%) \\
+20180925\_101535 & 1060 & 646 & 308 (29\%) \\
+20180925\_112730 &  952 & 777 & 281 (30\%) \\
+20180925\_124435 &  976 & 978 & 397 (41\%) \\
+20180925\_135056 &  692 & 152 &  79 (11\%) \\
+20181008\_095521 &  727 & 437 & 239 (33\%) \\
+20181016\_125231 &  893 & 500 & 192 (22\%) \\
+20181107--20181204 (14 seq.) & 7{,}692 & 184 & 145 ($<$2\%) \\
+\midrule
+\textbf{Total} & \textbf{12{,}497} & \textbf{4{,}249} & \textbf{1{,}953 (15.6\%)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ==============================================================================
+\section{Dataset Split Design}
+\label{sec:split}
+% ==============================================================================
+
+\subsection{BDD100K}
+BDD100K provides an official train/validation partition. The training split is
+used for distribution fitting (Stage~11); the validation split is used for
+threshold calibration (Stage~12) and final evaluation (Stage~13).
+
+\subsection{A2D2 Three-Way Split}
+A2D2 has no official split. A sequence-level three-way split is constructed to
+avoid temporal correlation between splits (consecutive frames within a drive
+share background and lighting). Sequences are assigned to splits using a greedy
+algorithm that balances pedestrian box counts rather than frame counts:
+
+\begin{enumerate}
+    \item Sort all 23 sequences by GT pedestrian count (descending).
+    \item Greedily assign sequences to the calibration split until 40\% of total
+          pedestrians are covered: \textbf{cal} = \{20180925\_112730,
+          20180925\_124435\}, 1{,}755 pedestrians (41.3\%).
+    \item Continue assigning to the test split until a further 15\% is covered:
+          \textbf{test} = \{20180925\_101535\}, 646 pedestrians (15.2\%).
+    \item All remaining 20 sequences form the nominal \textbf{train} set:
+          1{,}848 pedestrians (43.5\%).
+\end{enumerate}
+
+Stage~11 (distribution fitting) uses \textit{all} 23 sequences regardless of
+the split assignment. This is safe because distribution fitting operates on GT
+labels only and makes no threshold decisions; using all 4{,}249 crops yields a
+more stable covariance estimate. Only Stages~12 and~13 respect the cal/test
+boundary.
+
+% ==============================================================================
+\section{PCA Dimensionality Reduction for Small Datasets}
+\label{sec:pca}
+% ==============================================================================
+
+Fitting a full-rank multivariate Gaussian requires the number of training
+samples $N$ to substantially exceed the feature dimensionality $D$
+(overdetermination ratio $N/D \gg 1$). BDD100K provides tens of thousands of
+GT person crops, making direct Gaussian fitting in 2048-d or 4096-d feasible.
+A2D2 provides only 4{,}249 crops, giving overdetermination ratios of 2.1$\times$
+(GAP, 2048-d) and 1.04$\times$ (layer3\_2x2, 4096-d), both far below the safe
+threshold of $10\times$.
+
+To resolve this, Principal Component Analysis (PCA) is applied before
+Gaussian fitting when \texttt{pca\_components} is set in the configuration.
+The top-$K$ right singular vectors of the centred feature matrix are computed
+via the Gram-matrix eigendecomposition (efficient when $N < D$):
+
+\begin{equation}
+    \mathbf{C} = \mathbf{X}_c \mathbf{X}_c^\top, \quad
+    \mathbf{X}_c = \mathbf{X} - \bar{\mathbf{x}}\mathbf{1}^\top
+    \label{eq:pca_gram}
+\end{equation}
+
+The Gaussian is then fitted in the $K$-dimensional PCA subspace. At scoring
+time, the same projection is applied to unseen crops before computing the
+Mahalanobis distance. With $K = 128$ and $N = 4{,}249$, the A2D2
+overdetermination ratio rises to $33.2\times$, well above the $10\times$
+threshold. Table~\ref{tab:pca_comparison} summarises the dimensionality
+context for both datasets.
+
+\begin{table}[htbp]
+\centering
+\caption{Feature dimensionality and overdetermination ratios.}
+\label{tab:pca_comparison}
+\begin{tabular}{lrrrr}
+\toprule
+Dataset & Feature Layer & Raw Dim & Fit Dim (PCA) & Overdet.\ Ratio \\
+\midrule
+BDD100K & GAP           & 2048 & 2048 (no PCA) & $\gg 10\times$ \\
+BDD100K & layer3\_2x2   & 4096 & 4096 (no PCA) & $\gg 10\times$ \\
+A2D2    & GAP           & 2048 & 128 (PCA)     & $33.2\times$ \\
+A2D2    & layer3\_2x2   & 4096 & 128 (PCA)     & $33.2\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ==============================================================================
+\section{Hyperparameters and Configuration}
+\label{sec:hyperparams}
+% ==============================================================================
+
+Table~\ref{tab:hyperparams} lists all fixed hyperparameters used across both
+datasets. The same YOLO model and threshold settings are used for both datasets
+to ensure a fair feature-layer and cross-dataset comparison.
+
+\begin{table}[htbp]
+\centering
+\caption{Monitor hyperparameters (identical for BDD100K and A2D2 unless noted).}
+\label{tab:hyperparams}
+\begin{tabular}{lll}
+\toprule
+Parameter & Value & Notes \\
+\midrule
+\multicolumn{3}{l}{\textit{YOLO detection}} \\
+Model           & YOLOv11n           & Nano variant, pretrained COCO \\
+Confidence threshold & 0.25          & \\
+NMS IoU threshold    & 0.45          & \\
+Input resolution     & 640           & px (shortest side) \\
+Person class ID (COCO)  & 0          & Passed to monitor \\
+\midrule
+\multicolumn{3}{l}{\textit{Feature extraction}} \\
+Backbone           & ResNet-50       & Pretrained ImageNet, frozen \\
+Feature layer A    & \texttt{gap}    & Global Average Pool, 2048-d \\
+Feature layer B    & \texttt{layer3\_2x2} & Spatial pool of layer3, 4096-d \\
+Crop resize        & $224 \times 224$ px & \\
+Normalisation mean & [0.485, 0.456, 0.406] & ImageNet \\
+Normalisation std  & [0.229, 0.224, 0.225] & ImageNet \\
+Minimum crop size  & 16 px           & Smaller crops discarded \\
+Batch size         & 32              & \\
+\midrule
+\multicolumn{3}{l}{\textit{Distribution fitting}} \\
+Regularisation $\lambda$ & $1 \times 10^{-4}$ & Added to diagonal of $\boldsymbol{\Sigma}$ \\
+PCA components $K$ & 128             & A2D2 only; BDD100K: no PCA \\
+\midrule
+\multicolumn{3}{l}{\textit{Threshold calibration}} \\
+Percentile threshold & 95th percentile & Of correct-person scores on cal split \\
+IoU match threshold  & 0.50           & GT–prediction matching \\
+Target TPR (ROC)     & 0.95           & For ROC-based threshold variant \\
+\midrule
+\multicolumn{3}{l}{\textit{Dataset-specific}} \\
+BDD100K person class ID & 3          & In BDD100K YOLO label format \\
+A2D2 person class ID    & 2          & \textit{Pedestrian} in A2D2 fixed mapping \\
+A2D2 max occlusion      & 2.0        & 0=visible, 3=fully occluded \\
+A2D2 max truncation     & 2.0        & 0=none, 2=heavy \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ==============================================================================
+\section{Evaluation Protocol}
+\label{sec:eval_protocol}
+% ==============================================================================
+
+For each image, YOLO detections predicted as \textit{person} are matched to
+GT bounding boxes using IoU~$\geq 0.50$. Each matched prediction is labelled
+$y = 0$ (correct person) if the GT box is also a person, or $y = 1$ (incorrect
+/ false positive) otherwise. Unmatched YOLO person predictions are labelled
+$y = 1$. Unmatched GT person boxes (YOLO misses) are not included in
+classification metrics but are reported as false negatives in the SOTIF
+analysis.
+
+The primary metric is \textbf{AUROC} (Area Under the Receiver Operating
+Characteristic curve). AUROC measures how well the Mahalanobis score separates
+correct from incorrect person predictions, independent of any particular
+threshold. Additional metrics reported at the calibrated threshold include
+precision, recall, F1, accuracy, FPR@95\%TPR, and the mean score separation
+ratio:
+\begin{equation}
+    \text{Separation ratio} = \frac{\bar{D}_M(\text{incorrect})}
+                                   {\bar{D}_M(\text{correct})}
+    \label{eq:separation}
+\end{equation}
+A ratio $> 1$ indicates the monitor assigns higher anomaly scores to incorrect
+predictions, confirming correct directionality.

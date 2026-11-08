@@ -4,16 +4,18 @@
 \usepackage[utf8]{inputenc}
 \usepackage[margin=1in]{geometry}
 \usepackage{graphicx}
+\graphicspath{{figures/}{../figures/}}
 \usepackage{setspace}
 \usepackage{amsmath, amssymb}
 \usepackage{booktabs}
+\usepackage{subcaption}
 \usepackage{cite}                     % Formats IEEE citations like [1], [2]
 \usepackage[hidelinks]{hyperref}      % Clickable references without ugly borders
 
 \setstretch{1.5}                      % Standard 1.5 line spacing
 
 % --- Metadata ---
-\newcommand{\myTitle}{Dual-Head SOTIF Perception Supervisor for Autonomous Driving}
+\newcommand{\myTitle}{Design and Evaluation of a SOTIF-Oriented Perception Supervisor for Automated Driving}
 \newcommand{\myName}{Goutham S}
 \newcommand{\myDegree}{Master of Technology in Artificial Intelligence and Machine Learning}
 \newcommand{\mySupervisor}{Dissertation Supervisor}
@@ -61,6 +63,8 @@
 \input{chapters/ch1_intro.tex}
 \include{chapters/ch2_litreview}
 % \include{chapters/ch3_design}
+\include{chapters/ch4_methodology}
+\include{chapters/ch5_results}
 
 % ------------------------------------------------------------------------------
 % Bibliography Link

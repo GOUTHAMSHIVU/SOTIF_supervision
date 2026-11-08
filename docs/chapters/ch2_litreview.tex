@@ -3,41 +3,166 @@
 \label{ch:literature_review}
 
 \section{Taxonomy of Distribution Shifts in Autonomous Driving}
-Deep neural networks deployed in automated driving frequently face environmental 
-and semantic conditions not represented in their nominal training distributions. 
-As systematized by Yang et al.~\cite{yang2021generalized}, distribution shift is not 
-a monolithic phenomenon; it decomposes fundamentally into two distinct axes:
+
+Deep neural networks deployed in automated driving frequently face conditions
+not represented in their training distributions. As systematised by Yang et
+al.~\cite{yang2021generalized}, distribution shift decomposes into two
+fundamentally distinct axes:
+
 \begin{enumerate}
-    \item \textbf{Semantic Shift ($P(Y)$ shift):} Encounters with novel, unseen obstacle 
-    classes, geometries, or road configurations.
-    \item \textbf{Covariate Shift ($P(X)$ shift with invariant $P(Y|X)$):} Changes in the 
-    environmental style, illumination, or sensor fidelity (e.g., dense fog, rain, or lens flare).
+    \item \textbf{Semantic Shift ($P(Y)$ shift):} Encounters with novel,
+    unseen object classes, geometries, or road configurations for which no
+    training examples exist.
+    \item \textbf{Covariate Shift ($P(X)$ shift with invariant $P(Y|X)$):}
+    Changes in environmental style, illumination, or sensor fidelity that
+    alter the input distribution while preserving semantic content.
 \end{enumerate}
 
-Traditional Out-of-Distribution (OOD) monitoring models fail under real-world operational 
-conditions because environmental covariate noise routinely triggers false-positive semantic 
-alarms, directly violating the operational boundaries outlined in ISO 21448 (SOTIF)~\cite{iso21448}.
+Under ISO~21448 (SOTIF)~\cite{iso21448}, both axes can produce hazardous
+perception failures even when the system operates as intended. A detector
+that assigns a wrong semantic class to a correctly localised object
+(semantic shift at the object level) and a detector that performs poorly
+under low-light conditions (covariate shift at the scene level) each
+represent distinct SOTIF trigger scenarios requiring different monitoring
+strategies.
 
-\section{Feature-Space Uncertainty and Distance Metrics}
-To detect open-set semantic anomalies without retraining complex backbones, early techniques 
-relied on post-softmax probabilities. However, as demonstrated by Lee et al.~\cite{lee2018simple}, 
-softmax scoring suffers from severe overconfidence on anomalous inputs. 
+\section{Feature-Space Uncertainty and Mahalanobis Distance}
 
-To overcome this, Lee et al. proposed modeling class-conditional Gaussian distributions over 
-intermediate latent representations $f(x)$ using Gaussian Discriminant Analysis (GDA). 
-For an extracted feature embedding, the anomaly score is computed via the Mahalanobis distance:
+Early OOD detection methods relied on post-softmax confidence
+scores~\cite{hendrycks2017baseline}. Liang et al.~\cite{liang2018odin}
+showed that temperature scaling and input perturbation (ODIN) improve
+separation between in-distribution and OOD samples, but both approaches
+operate only at the output layer and are susceptible to overconfident
+predictions on semantically unfamiliar inputs.
+
+Lee et al.~\cite{lee2018simple} proposed modelling class-conditional
+Gaussian distributions over intermediate feature representations and scoring
+samples using the Mahalanobis distance to the nearest class centroid:
+
 \begin{equation}
-    M(x) = \min_c \sqrt{(f(x) - \mu_c)^T \Sigma^{-1} (f(x) - \mu_c)}
-    \label{eq:mahalanobis}
+    M(x) = \min_c \sqrt{(f(x) - \mu_c)^\top \Sigma^{-1} (f(x) - \mu_c)}
+    \label{eq:mahalanobis_lit}
 \end{equation}
-where $\mu_c$ represents the empirical centroid of class $c$, and $\Sigma$ is the tied covariance 
-matrix calculated across nominal training distributions.
 
-\section{Benchmarking Common Environmental Corruptions}
-While Mahalanobis distance quantifies epistemic uncertainty, it remains susceptible to 
-feature corruption caused by environmental degradation. To systematically quantify covariate 
-shift, Hendrycks and Dietterich~\cite{hendrycks2019benchmarking} established an algorithmic 
-benchmark consisting of 15 parameterized corruption functions spanning weather, blur, and noise. 
+where $\mu_c$ is the empirical centroid of class $c$ and $\Sigma$ is the
+tied covariance matrix. This approach outperformed softmax-based methods
+across multiple OOD benchmarks. The present work adapts this framework to
+the single-class setting: a single Gaussian is fitted to the distribution of
+ground-truth pedestrian feature vectors, and the Mahalanobis distance from
+this distribution serves as the object-level inconsistency score.
 
-Our perception supervisor leverages these mathematical formulations to train a dedicated 
-regression head directly on diverse driving scenes extracted from the BDD100K dataset~\cite{yu2020bdd100k}.
+\section{Variational Autoencoders for Scene-Level Anomaly Detection}
+
+Kingma and Welling~\cite{kingma2014vae} introduced the Variational
+Autoencoder (VAE), a generative model that learns a stochastic encoder
+$q_\phi(z|x)$ and decoder $p_\theta(x|z)$ by maximising the Evidence Lower
+BOund (ELBO):
+
+\begin{equation}
+    \mathcal{L}_{\text{ELBO}} = \mathbb{E}_{q_\phi}[\log p_\theta(x|z)]
+    - D_{\text{KL}}(q_\phi(z|x) \| p(z))
+    \label{eq:elbo}
+\end{equation}
+
+Higgins et al.~\cite{higgins2017betavae} extended this to $\beta$-VAE by
+up-weighting the KL term with a coefficient $\beta > 1$, encouraging a more
+disentangled, compressed latent representation. For anomaly detection,
+reconstruction MSE and latent-space Mahalanobis distance both serve as
+indicators of distributional novelty: frames that deviate from the training
+distribution produce higher reconstruction errors and larger Mahalanobis
+distances from the learned latent mean. This approach has been applied to
+driving scene anomaly detection~\cite{lee2018simple}, where the VAE is
+trained exclusively on nominal clear-daytime footage and evaluated against
+degraded or geographically novel scenes.
+
+In the present architecture, Branch~A trains a $\beta$-VAE
+($\beta = 0.001$, latent dim = 32) on nominal driving scenes. The
+reconstruction MSE and KL divergence are combined and temporally smoothed
+over a five-frame sliding window to produce the scene-level anomaly evidence.
+
+\section{Object Detection Reliability in ADAS}
+
+Modern one-stage detectors such as the YOLO family~\cite{yolo11} achieve
+high throughput suitable for real-time ADAS deployment. However, several
+reliability limitations are relevant to SOTIF:
+
+\begin{itemize}
+    \item \textbf{Class confusion among visually similar objects:} Detectors
+    trained on the COCO dataset regularly misclassify narrow upright structures
+    (poles, bollards) and cyclists as \textit{person}, particularly when the
+    object is at distance and the bounding box crop is small.
+    \item \textbf{Confidence miscalibration:} YOLO confidence scores are not
+    reliable probability estimates; a high-confidence prediction does not
+    guarantee correctness~\cite{hendrycks2017baseline}.
+    \item \textbf{IoU-sensitive localisation:} A predicted box that partially
+    overlaps a GT box but falls below the IoU threshold is indistinguishable
+    from a false positive at the class level, even if the visual crop is
+    pedestrian-like.
+\end{itemize}
+
+The object-level monitor in Branch~B directly addresses the first failure
+mode: it scores the feature-space consistency of every person prediction
+against the learned pedestrian distribution, flagging predictions whose crops
+are visually inconsistent with known pedestrian appearance.
+
+\section{Deep Feature Extraction with ResNet-50}
+
+He et al.~\cite{he2016resnet} introduced ResNet-50, a 50-layer residual
+network pretrained on ImageNet that provides rich hierarchical feature
+representations. Intermediate layers encode increasingly abstract visual
+information:
+
+\begin{itemize}
+    \item \textbf{Global Average Pooling (GAP):} A 2048-dimensional vector
+    summarising global image statistics. Compact but discards spatial layout.
+    \item \textbf{layer3\_2x2:} A spatially-pooled 4096-dimensional
+    representation from ResNet-50's layer3, retaining a coarse $2 \times 2$
+    spatial structure. Preserves local texture and shape cues useful for
+    distinguishing visually similar classes.
+\end{itemize}
+
+The present work finds that GAP features are insufficient for A2D2's confuser
+classes (cyclists, poles), while layer3\_2x2 features recover discriminative
+power, improving AUROC from 0.460 to 0.610.
+
+\section{Datasets for ADAS Perception Research}
+
+\subsection{BDD100K}
+Yu et al.~\cite{yu2020bdd100k} introduced BDD100K, a large-scale diverse
+driving dataset with 100{,}000 video clips recorded across the United States.
+Labels cover ten object categories in YOLO normalised format. Its diversity
+(day/night, weather, geography) makes it a standard benchmark for perception
+research and the primary dataset for developing the object-level monitor in
+this work.
+
+\subsection{A2D2}
+Geyer et al.~\cite{geyer2020a2d2} introduced the Audi Autonomous Driving
+Dataset (A2D2), comprising front-camera sequences recorded in Germany with
+JSON-format label3D annotations. A2D2's urban European driving conditions,
+dense pedestrian scenes, and distinct annotation format make it a valuable
+second evaluation domain for testing cross-dataset generalisation. This work
+is among the first to apply a Mahalanobis-based classification-consistency
+monitor to A2D2, demonstrating that the approach transfers to a different
+recording domain, sensor, and annotation convention.
+
+\section{Multi-Object Tracking and Temporal Consistency}
+
+ByteTrack~\cite{zhang2022bytetrack} associates object detections across
+frames using a two-stage matching strategy that retains low-confidence
+detections. In the present architecture, object tracking IDs are propagated
+alongside monitor scores to support temporal persistence checks in the
+Supervisory Decision Layer: an object that consistently produces high
+Mahalanobis distances over several frames is treated as a stronger anomaly
+signal than a single-frame spike.
+
+\section{Summary and Research Gap}
+
+The reviewed literature establishes Mahalanobis distance in feature space as
+a strong baseline for OOD detection~\cite{lee2018simple}, VAEs as effective
+scene-level anomaly detectors, and YOLO as a reliable but confidence-miscalibrated
+detector. However, no prior work combines scene-level and object-level
+monitoring in a unified SOTIF-oriented supervisor, evaluates the approach on
+both BDD100K and A2D2 within a three-way split protocol, or analyses the
+impact of feature layer selection (GAP vs.\ layer3\_2x2) on cross-domain
+generalisation. These constitute the core research contributions of this
+dissertation.

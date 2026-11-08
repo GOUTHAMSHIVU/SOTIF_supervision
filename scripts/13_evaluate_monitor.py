@@ -49,8 +49,8 @@ logger = logging.getLogger(__name__)
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Evaluate person monitor on BDD100K")
     p.add_argument("--config",          default="configs/bdd100k_monitor.yaml")
-    p.add_argument("--split",           default="val", choices=["val", "test"],
-                   help="Dataset split to evaluate on")
+    p.add_argument("--split",           default="test", choices=["val", "test"],
+                   help="Dataset split to evaluate on (default: test)")
     p.add_argument("--threshold-mode",  default="percentile",
                    choices=["percentile", "roc"],
                    help="Which calibrated threshold to use")
@@ -84,8 +84,21 @@ def main() -> None:
 
     device = _resolve_device(args.device)
 
-    images_dir = cfg.data.images_val  if args.split == "val" else cfg.data.images_test
-    labels_dir = cfg.data.labels_val  if args.split == "val" else cfg.data.labels_test
+    # For A2D2, images_test/labels_test may not exist in config — fall back to
+    # images_val/labels_val (same root dir; split_file_test controls the sequences).
+    def _cfg_get(node, key, fallback):
+        try:
+            v = getattr(node, key)
+            return v if v else fallback
+        except Exception:
+            return fallback
+
+    if args.split == "val":
+        images_dir = cfg.data.images_val
+        labels_dir = cfg.data.labels_val
+    else:  # "test"
+        images_dir = _cfg_get(cfg.data, "images_test", cfg.data.images_val)
+        labels_dir = _cfg_get(cfg.data, "labels_test", cfg.data.labels_val)
     labels_dir = labels_dir or None   # empty string → None
 
     print("=" * 70)
@@ -138,6 +151,22 @@ def main() -> None:
         device=yolo_device,
     )
 
+    # For A2D2 (3-split design): use split_file_test for the final evaluation.
+    # "val" mode falls back to split_file_val for backward compatibility.
+    # For BDD100K: split_file is ignored by BDD100KSplit.
+    _fmt = str(cfg.get("dataset_format", "bdd100k")).lower().strip()
+    _split_file = None
+    if _fmt == "a2d2":
+        try:
+            _sf_key = "split_file_test" if args.split == "test" else "split_file_val"
+            _v = str(getattr(cfg.data, _sf_key, "")).strip()
+            if _v and _v.lower() not in ("none", "null", ""):
+                _split_file = _v
+        except Exception:
+            pass
+        logger.info("A2D2 evaluation split file (%s): %s",
+                    args.split, _split_file or "NONE — using all sequences (check config)")
+
     # ------------------------------------------------------------------
     # Evaluate
     metrics, records = evaluate_split(
@@ -146,8 +175,8 @@ def main() -> None:
         distribution=distribution,
         backbone=backbone,
         yolo=yolo,
-        person_class_id=cfg.monitor.person_class_id,           # BDD100K GT: person=3
-        yolo_person_class_id=cfg.monitor.yolo_person_class_id, # COCO YOLO: person=0
+        person_class_id=cfg.monitor.person_class_id,
+        yolo_person_class_id=cfg.monitor.yolo_person_class_id,
         iou_threshold=cfg.monitor.iou_match_threshold,
         threshold=threshold,
         crop_size=cfg.features.crop_size,
@@ -155,6 +184,8 @@ def main() -> None:
         batch_size=cfg.features.batch_size,
         device=device,
         max_images=args.max_images,
+        dataset_format=_fmt,
+        split_file=_split_file,
     )
 
     # ------------------------------------------------------------------

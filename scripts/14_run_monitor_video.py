@@ -121,9 +121,11 @@ def main() -> None:
     cal = load_calibration(cal_path)
 
     # ------------------------------------------------------------------
-    # Load backbone
-    backbone = ResNet50FeatureExtractor(pretrained=True).to(device)
+    # Load backbone — use feature_layer from config so A2D2/BDD100K both work correctly
+    feature_layer = str(cfg.monitor.get("feature_layer", "gap"))
+    backbone = ResNet50FeatureExtractor(pretrained=True, feature_layer=feature_layer).to(device)
     backbone.eval()
+    logger.info("Backbone feature layer: %s  (%d-d)", feature_layer, backbone.feature_dim)
 
     # ------------------------------------------------------------------
     # Build YOLO
@@ -147,7 +149,7 @@ def main() -> None:
         distribution=distribution,
         calibration=cal,
         use_roc_threshold=(args.threshold_mode == "roc"),
-        person_class_id=cfg.monitor.person_class_id,
+        person_class_id=cfg.monitor.yolo_person_class_id,  # COCO 0=person (not A2D2 GT class 2)
         crop_size=cfg.features.crop_size,
         min_crop_px=cfg.features.min_crop_px,
         batch_size=cfg.features.batch_size,
@@ -276,6 +278,15 @@ def _render_annotated_video(
 
     record_map = {r.frame_idx: r for r in frame_records}
 
+    # Colour palette for non-person YOLO classes (class_id → BGR)
+    _CLASS_COLOURS = {}
+    def _class_colour(class_id: int):
+        if class_id not in _CLASS_COLOURS:
+            import random
+            rng = random.Random(class_id * 7919)
+            _CLASS_COLOURS[class_id] = (rng.randint(80,220), rng.randint(80,220), rng.randint(80,220))
+        return _CLASS_COLOURS[class_id]
+
     frame_idx = 0
     while True:
         if max_frames and frame_idx >= max_frames:
@@ -286,20 +297,53 @@ def _render_annotated_video(
 
         rec = record_map.get(frame_idx)
         if rec:
+            # ── 1. Draw non-person YOLO detections (thin, muted colour) ──────
+            for od in rec.other_detections:
+                col = _class_colour(od.class_id)
+                cv2.rectangle(frame,
+                              (int(od.x1), int(od.y1)),
+                              (int(od.x2), int(od.y2)), col, 1)
+                lbl = f"{od.class_name} {od.conf:.2f}"
+                cv2.putText(frame, lbl,
+                            (int(od.x1), max(14, int(od.y1) - 4)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.38, col, 1, cv2.LINE_AA)
+
+            # ── 2. Draw person detections with monitor score ──────────────────
             for det in rec.detections:
-                color = (0, 0, 255) if det.flagged else (0, 200, 0)
+                if det.flagged:
+                    box_col  = (0, 0, 220)      # red  → ALERT
+                    txt_col  = (0, 0, 255)
+                    status   = "ALERT"
+                else:
+                    box_col  = (0, 180, 0)      # green → OK
+                    txt_col  = (0, 220, 0)
+                    status   = "OK"
+
+                # Thicker box for persons
                 cv2.rectangle(frame,
                               (int(det.x1), int(det.y1)),
-                              (int(det.x2), int(det.y2)), color, 2)
-                label = f"{'FLAGGED' if det.flagged else 'OK'} DM={det.mahalanobis:.2f}"
-                cv2.putText(frame, label, (int(det.x1), max(18, int(det.y1) - 5)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
+                              (int(det.x2), int(det.y2)), box_col, 2)
 
-            hud = (f"Frame {frame_idx} | persons={rec.n_person_predictions}"
-                   f" | flagged={rec.n_flagged} | thr={threshold:.2f}")
-            cv2.rectangle(frame, (0, 0), (width, 30), (20, 20, 20), -1)
-            cv2.putText(frame, hud, (8, 20), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.46, (220, 220, 220), 1, cv2.LINE_AA)
+                # Top label: class + confidence
+                top_lbl = f"Person {det.yolo_conf:.2f}"
+                cv2.putText(frame, top_lbl,
+                            (int(det.x1), max(14, int(det.y1) - 18)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.45, txt_col, 1, cv2.LINE_AA)
+
+                # Bottom label: monitor score + status
+                bot_lbl = f"DM={det.mahalanobis:.2f} | {status}"
+                cv2.putText(frame, bot_lbl,
+                            (int(det.x1), max(14, int(det.y1) - 4)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.45, txt_col, 1, cv2.LINE_AA)
+
+            # ── 3. HUD bar at top ─────────────────────────────────────────────
+            hud = (f"Frame {frame_idx}  |  "
+                   f"persons={rec.n_person_predictions}  "
+                   f"flagged={rec.n_flagged}  |  "
+                   f"threshold={threshold:.2f}")
+            cv2.rectangle(frame, (0, 0), (width, 28), (15, 15, 15), -1)
+            cv2.putText(frame, hud, (6, 18),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.44, (210, 210, 210), 1, cv2.LINE_AA)
 
         writer.write(frame)
         frame_idx += 1

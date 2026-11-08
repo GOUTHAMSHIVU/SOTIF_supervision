@@ -35,9 +35,10 @@ if str(PROJECT_ROOT) not in sys.path:
 from omegaconf import OmegaConf
 
 from src.models.backbone import ResNet50FeatureExtractor
-from src.bdd100k.dataset import BDD100KSplit, filter_by_class
+from src.bdd100k.dataset import filter_by_class
 from src.bdd100k.crop_extractor import build_transform, extract_crops, batch_to_tensor
 from src.monitor.distribution import PersonDistribution
+from src.dataset_factory import get_split
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -78,11 +79,17 @@ def main() -> None:
         device_str = "cuda" if torch.cuda.is_available() else "cpu"
     device = torch.device(device_str)
 
-    person_class_id: int = cfg.monitor.person_class_id
-    min_crop_px:     int = cfg.features.min_crop_px
-    batch_size:      int = cfg.features.batch_size
-    crop_size:       int = cfg.features.crop_size
-    regularization: float = cfg.monitor.covariance_regularization
+    person_class_id: int   = cfg.monitor.person_class_id
+    min_crop_px:     int   = cfg.features.min_crop_px
+    batch_size:      int   = cfg.features.batch_size
+    crop_size:       int   = cfg.features.crop_size
+    regularization: float  = cfg.monitor.covariance_regularization
+    feature_dim:     int   = int(cfg.monitor.get("feature_dim", 2048))
+    pca_components: int | None = (
+        int(cfg.monitor.pca_components)
+        if cfg.monitor.get("pca_components", None) not in (None, 0, "none", "None", "null")
+        else None
+    )
 
     output_path = Path(cfg.outputs.distribution_npz)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -96,12 +103,13 @@ def main() -> None:
     print(f"  Output      : {output_path}")
     print(f"  Device      : {device}")
     print(f"  Max images  : {args.max_images or 'all'}")
+    print(f"  PCA components : {pca_components if pca_components else 'none (full-dim)'}")
 
     # ------------------------------------------------------------------
     # COUNT-ONLY MODE: fast scan with no GPU, no feature extraction
     if args.count_only:
         print("\n  [--count-only] Scanning labels — no feature extraction.\n")
-        split_co = BDD100KSplit(cfg.data.images_train, cfg.data.labels_train)
+        split_co = get_split(cfg, "train")
         n_images_with_person = 0
         n_boxes_total = 0
         n_boxes_filtered = 0   # boxes that would survive min_crop_px filter
@@ -133,17 +141,25 @@ def main() -> None:
         print(f"  Total GT person boxes         : {n_boxes_total}")
         print(f"  Boxes surviving min_crop_px   : {n_boxes_filtered}  "
               f"(min_crop_px={min_crop_px})")
+        fit_dim = pca_components if pca_components else feature_dim
+        ratio   = n_boxes_filtered / max(fit_dim, 1)
         print(f"\n  → Expected crops for full run : ~{n_boxes_filtered}")
-        print(f"  → Feature dim                 : 2048")
-        print(f"  → Overdetermination ratio     : "
-              f"{n_boxes_filtered / 2048:.1f}x  (need >10x for stable covariance)")
-        if n_boxes_filtered < 2048:
-            print("  ⚠  INSUFFICIENT — fewer crops than feature dimensions.")
-        elif n_boxes_filtered < 10 * 2048:
-            print("  ⚠  MARGINAL — covariance may be ill-conditioned. "
-                  "Consider more images or PCA reduction.")
+        print(f"  → Raw feature dim             : {feature_dim}")
+        print(f"  → Fit space dim (PCA / raw)   : {fit_dim}"
+              f"  {'← PCA reduced' if pca_components else '← no PCA'}")
+        print(f"  → Overdetermination ratio     : {ratio:.1f}x  (need >10x)")
+        if ratio < 2:
+            print("  ✗  INSUFFICIENT — far fewer crops than fit dimensions.")
+            if not pca_components:
+                print("     Add  pca_components: 128  to monitor section of config.")
+        elif ratio < 10:
+            print("  ⚠  MARGINAL — covariance may be ill-conditioned.")
+            if not pca_components:
+                print("     Add  pca_components: 128  to monitor section of config.")
+            else:
+                print(f"     Consider reducing pca_components to {n_boxes_filtered // 15}.")
         else:
-            print("  ✓  SUFFICIENT for direct full-dimensional Gaussian fit.")
+            print("  ✓  SUFFICIENT for stable Gaussian fit.")
         return
 
     # ------------------------------------------------------------------
@@ -162,8 +178,9 @@ def main() -> None:
         std=tuple(cfg.features.normalize_std),
     )
 
-    split = BDD100KSplit(cfg.data.images_train, cfg.data.labels_train)
-    logger.info("Training split: %d images", len(split))
+    split = get_split(cfg, "train")
+    logger.info("Training split: %d images  [format=%s]",
+                len(split), cfg.get("dataset_format", "bdd100k"))
 
     all_features: list[np.ndarray] = []
     n_crops_total = 0
@@ -227,7 +244,10 @@ def main() -> None:
 
     # ------------------------------------------------------------------
     # Fit distribution
-    dist = PersonDistribution(regularization=regularization)
+    dist = PersonDistribution(
+        regularization=regularization,
+        pca_components=pca_components,
+    )
     dist.fit(features_matrix)
     dist.save(output_path)
 

@@ -30,6 +30,7 @@ _IMAGE_EXT  = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
 @dataclass
 class PersonDetectionRecord:
+    """A YOLO person prediction with its monitor score."""
     frame_idx: int
     timestamp_ms: float
     x1: float
@@ -45,12 +46,26 @@ class PersonDetectionRecord:
 
 
 @dataclass
+class OtherDetectionRecord:
+    """A non-person YOLO detection (monitor is not applied)."""
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    class_id: int
+    class_name: str
+    conf: float
+
+
+@dataclass
 class FrameRecord:
     frame_idx: int
     timestamp_ms: float
     n_person_predictions: int
     n_flagged: int
     detections: List[PersonDetectionRecord] = field(default_factory=list)
+    # All non-person YOLO detections — drawn on video but not scored by monitor
+    other_detections: List[OtherDetectionRecord] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -104,10 +119,17 @@ class PersonMonitorRunner:
     def process_frame(self, frame_bgr: np.ndarray,
                       frame_idx: int = 0,
                       timestamp_ms: float = 0.0) -> FrameRecord:
-        """Process one BGR frame and return a FrameRecord."""
-        detections = self.yolo.predict(frame_bgr)
-        person_preds = [d for d in detections if d.class_id == self.person_class_id]
+        """Process one BGR frame and return a FrameRecord.
 
+        ALL YOLO detections are stored:
+          - person predictions → scored by monitor → PersonDetectionRecord
+          - non-person predictions → stored as OtherDetectionRecord (no scoring)
+        """
+        all_detections = self.yolo.predict(frame_bgr)
+        person_preds = [d for d in all_detections if d.class_id == self.person_class_id]
+        other_preds  = [d for d in all_detections if d.class_id != self.person_class_id]
+
+        # ── Score person predictions ──────────────────────────────────────────
         det_records: List[PersonDetectionRecord] = []
         if person_preds:
             crops = extract_crops(
@@ -128,12 +150,24 @@ class PersonMonitorRunner:
                         flagged=bool(float(score) > self.threshold),
                     ))
 
+        # ── Store other detections (no monitor applied) ───────────────────────
+        other_records: List[OtherDetectionRecord] = [
+            OtherDetectionRecord(
+                x1=d.x1, y1=d.y1, x2=d.x2, y2=d.y2,
+                class_id=d.class_id,
+                class_name=d.class_name,
+                conf=float(d.confidence),
+            )
+            for d in other_preds
+        ]
+
         return FrameRecord(
             frame_idx=frame_idx,
             timestamp_ms=timestamp_ms,
             n_person_predictions=len(person_preds),
             n_flagged=sum(d.flagged for d in det_records),
             detections=det_records,
+            other_detections=other_records,
         )
 
     def process_source(self, source: str | Path,

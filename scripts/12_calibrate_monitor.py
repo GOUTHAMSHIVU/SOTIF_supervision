@@ -123,14 +123,28 @@ def main() -> None:
 
     # ------------------------------------------------------------------
     # Run evaluation on val to collect scores + labels
+    # For A2D2 (3-split design): use split_file_cal → calibration sequences only.
+    # For BDD100K: split_file is not used — BDD100KSplit ignores it.
+    _fmt = str(cfg.get("dataset_format", "bdd100k")).lower().strip()
+    _split_file_cal = None
+    if _fmt == "a2d2":
+        try:
+            _v = str(cfg.data.split_file_cal).strip()
+            if _v and _v.lower() not in ("none", "null", ""):
+                _split_file_cal = _v
+        except Exception:
+            pass
+        logger.info("A2D2 calibration split file: %s",
+                    _split_file_cal or "NONE — using all sequences (check config)")
+
     _, records = evaluate_split(
         images_dir=cfg.data.images_val,
         labels_dir=cfg.data.labels_val,
         distribution=distribution,
         backbone=backbone,
         yolo=yolo,
-        person_class_id=cfg.monitor.person_class_id,          # BDD100K GT: person=3
-        yolo_person_class_id=cfg.monitor.yolo_person_class_id, # COCO YOLO: person=0
+        person_class_id=cfg.monitor.person_class_id,
+        yolo_person_class_id=cfg.monitor.yolo_person_class_id,
         iou_threshold=cfg.monitor.iou_match_threshold,
         threshold=None,   # no threshold yet
         crop_size=cfg.features.crop_size,
@@ -138,6 +152,8 @@ def main() -> None:
         batch_size=cfg.features.batch_size,
         device=device,
         max_images=args.max_images,
+        dataset_format=_fmt,
+        split_file=_split_file_cal,
     )
 
     if not records:

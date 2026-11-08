@@ -3,6 +3,10 @@
 # ==============================================================================
 
 monitor:
+  # BDD100K YOLO label format (9-class):
+  #   0: car  1: truck  2: bus  3: person  4: rider
+  #   5: motorcycle  6: bicycle  7: traffic_light  8: traffic_sign
+  # CONFIRMED by visual inspection: class 3 = person/pedestrian.
   person_class_id: 3
   person_class_name: "person"
   yolo_person_class_id: 0     # COCO class ID — YOLO11n person = 0
@@ -13,8 +17,8 @@ monitor:
   # Feature extraction layer.  "gap" = original 2048-d GAP (poor for crops).
   # "layer3_2x2" = layer3 → 2×2 spatial pool → 4096-d (better spatial structure).
   # "layer3_gap" = layer3 → global pool → 1024-d.
-  feature_layer: "gap"
-  feature_dim: 2048
+  feature_layer: "layer3_2x2"
+  feature_dim: 4096
 
   # Tikhonov regularization added to diagonal of covariance matrix
   covariance_regularization: 1.0e-4
@@ -38,16 +42,17 @@ data:
   labels_val:   "${data.root}/labels/val"
   # BDD100K test has no public GT labels; leave empty to skip GT evaluation
   labels_test:  ""
+  # BDD100K 9-class YOLO label ordering (confirmed by visual inspection)
   class_names:
-    - car
-    - truck
-    - bus
-    - person
-    - rider
-    - motorcycle
-    - bicycle
-    - traffic_light
-    - traffic_sign
+    - car           # 0
+    - truck         # 1
+    - bus           # 2
+    - person        # 3  ← confirmed pedestrian/person class
+    - rider         # 4
+    - motorcycle    # 5
+    - bicycle       # 6
+    - traffic_light # 7
+    - traffic_sign  # 8
 
 # ------------------------------------------------------------------------------
 # Output paths — all under STORAGE_ROOT/bdd100k_monitor
