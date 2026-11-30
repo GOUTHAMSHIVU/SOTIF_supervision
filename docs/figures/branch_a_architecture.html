@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Branch A — Disentangled VAE Architecture</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', sans-serif;
+    background: #0f1117;
+    color: #e0e0e0;
+    padding: 30px 20px 60px;
+    min-width: 1000px;
+  }
+  h1 { text-align:center; font-size:18px; font-weight:600; color:#fff; margin-bottom:6px; }
+  .subtitle { text-align:center; font-size:12px; color:#888; margin-bottom:30px; }
+  .diagram { display:flex; flex-direction:column; align-items:center; }
+  .box { border-radius:8px; padding:10px 16px; font-size:12px; text-align:center; position:relative; }
+  .box .label { font-weight:700; font-size:13px; margin-bottom:3px; }
+  .box .dim   { font-size:10px; opacity:0.7; margin-top:2px; }
+  .c-input   { background:#1e2235; border:1.5px solid #4a90d9; color:#7ab8f5; width:220px; }
+  .c-resnet  { background:#1a2a1a; border:1.5px solid #4caf50; color:#81c784; }
+  .c-content { background:#1e1a2e; border:1.5px solid #9c6eec; color:#ce93d8; }
+  .c-weather { background:#2a1a1a; border:1.5px solid #ef6c00; color:#ffb74d; }
+  .c-lat-c   { background:#221832; border:1.5px solid #7c4dff; color:#b39ddb; }
+  .c-lat-w   { background:#2a1400; border:1.5px solid #ff6d00; color:#ffcc80; }
+  .c-decoder { background:#1a2020; border:1.5px solid #26a69a; color:#80cbc4; }
+  .c-discrim { background:#2a1a1a; border:1.5px dashed #f44336; color:#ef9a9a; }
+  .c-head    { background:#1a2020; border:1.5px solid #00bcd4; color:#80deea; }
+  .c-loss    { background:#151515; border:1px dashed #555; color:#aaa; font-size:10px; padding:5px 10px; border-radius:5px; }
+  .c-attn    { background:#2a1a08; border:1.5px solid #ff8f00; color:#ffcc02; }
+  .varrow { height:18px; width:2px; background:#444; margin:0 auto; position:relative; }
+  .varrow::after { content:''; position:absolute; bottom:-5px; left:50%; transform:translateX(-50%); border-left:4px solid transparent; border-right:4px solid transparent; border-top:6px solid #666; }
+  .split-row { display:flex; align-items:flex-start; justify-content:center; gap:70px; width:100%; margin-top:10px; }
+  .branch { display:flex; flex-direction:column; align-items:center; width:255px; }
+  .branch-label { font-size:11px; font-weight:700; letter-spacing:1px; text-transform:uppercase; margin-bottom:8px; padding:4px 14px; border-radius:20px; }
+  .bl-c { background:#2a1a4a; color:#ce93d8; }
+  .bl-w { background:#3a1a00; color:#ffb74d; }
+  .tag { display:inline-block; font-size:9px; padding:1px 5px; border-radius:3px; margin-left:4px; vertical-align:middle; }
+  .tag-f { background:#1a3a1a; color:#4caf50; }
+  .tag-c { background:#2a1a4a; color:#9c6eec; }
+  .tag-a { background:#3a0000; color:#f44336; }
+  .phase { font-size:9px; font-weight:700; padding:2px 7px; border-radius:10px; margin-left:6px; vertical-align:middle; }
+  .ph1 { background:#1a3a1a; color:#4caf50; }
+  .ph2 { background:#1a1a3a; color:#7c4dff; }
+  .sotif-table { width:620px; border-collapse:collapse; margin-top:4px; font-size:11px; }
+  .sotif-table th { background:#1a1a0a; color:#fdd835; padding:6px 10px; border:1px solid #333; font-weight:600; text-align:center; }
+  .sotif-table td { padding:5px 10px; border:1px solid #222; text-align:center; color:#ccc; }
+  .sotif-table tr:nth-child(even) td { background:#151510; }
+  .sotif-table tr:nth-child(odd)  td { background:#111108; }
+  .ok { color:#4caf50; font-weight:700; }
+  .hi { color:#f44336; font-weight:700; }
+  .legend { display:flex; gap:16px; margin-top:20px; justify-content:center; flex-wrap:wrap; }
+  .legend-item { display:flex; align-items:center; gap:6px; font-size:11px; color:#999; }
+  .ldot { width:10px; height:10px; border-radius:50%; }
+  .sec { font-size:11px; color:#555; text-align:center; letter-spacing:2px; text-transform:uppercase; margin:22px 0 8px; }
+</style>
+</head>
+<body>
+<h1>Branch A — Disentangled Scene Monitor (Configuration C)</h1>
+<p class="subtitle">ResNet-50 shared backbone · Custom dual-branch VAE · Adversarial disentanglement · SOTIF four-state diagnostic</p>
+
+<div class="diagram">
+
+  <!-- INPUT -->
+  <div class="box c-input">
+    <div class="label">Input Frame</div>
+    <div class="dim">3 × 224 × 224 &nbsp;·&nbsp; clean / rain-corrupted / snow-corrupted</div>
+  </div>
+  <div class="varrow" style="height:22px"></div>
+
+  <!-- RESNET SHARED -->
+  <div class="box c-resnet" style="width:360px;position:relative">
+    <div class="label">ResNet-50 Shared Backbone <span class="tag tag-f">FROZEN</span></div>
+    <div style="font-size:11px;margin-top:4px;color:#aaa">Layer1 → Layer2 &nbsp;|&nbsp; output: <b>512 × 28 × 28</b></div>
+    <div class="dim">Low &amp; mid-level features: edges, textures, gradients — used by Branch A and Branch B</div>
+  </div>
+
+  <!-- SPLIT CONNECTOR -->
+  <div style="height:44px;position:relative;width:580px">
+    <div style="position:absolute;left:50%;top:0;width:2px;height:44px;background:#444;transform:translateX(-50%)"></div>
+    <div style="position:absolute;top:43px;left:115px;right:115px;height:2px;background:#444"></div>
+    <div style="position:absolute;top:43px;left:115px;width:2px;height:18px;background:#444">
+      <div style="position:absolute;bottom:-6px;left:-4px;border-left:5px solid transparent;border-right:5px solid transparent;border-top:7px solid #666"></div>
+    </div>
+    <div style="position:absolute;top:43px;right:115px;width:2px;height:18px;background:#444">
+      <div style="position:absolute;bottom:-6px;left:-4px;border-left:5px solid transparent;border-right:5px solid transparent;border-top:7px solid #666"></div>
+    </div>
+    <div style="position:absolute;top:20px;left:50%;transform:translate(-50%,-50%);font-size:10px;color:#555;white-space:nowrap;background:#0f1117;padding:0 8px">512 × 28 × 28 feature map split into two streams</div>
+  </div>
+
+  <!-- TWO BRANCHES -->
+  <div class="split-row" style="gap:80px">
+
+    <!-- LEFT: CONTENT -->
+    <div class="branch">
+      <div class="branch-label bl-c">Content Branch</div>
+
+      <div class="box c-content" style="width:245px">
+        <div class="label">Conv Block 1 <span class="tag tag-c">CUSTOM</span></div>
+        <div class="dim">512 → 256 ch · 3×3 · BN · ReLU · stride 2</div>
+        <div class="dim" style="margin-top:3px">Scene structure &amp; semantic layout</div>
+      </div>
+      <div class="varrow"></div>
+
+      <div class="box c-content" style="width:245px">
+        <div class="label">Conv Block 2 <span class="tag tag-c">CUSTOM</span></div>
+        <div class="dim">256 → 128 ch · 3×3 · BN · ReLU · stride 2</div>
+      </div>
+      <div class="varrow"></div>
+
+      <div class="box c-content" style="width:245px">
+        <div class="label">Global Avg Pool → FC</div>
+        <div class="dim">128-d → <b>μ<sub>c</sub></b> (24-d) &amp; <b>σ<sub>c</sub></b> (24-d)</div>
+      </div>
+      <div class="varrow"></div>
+
+      <div class="box c-lat-c" style="width:210px">
+        <div class="label">z<sub>content</sub> ~ 𝒩(μ<sub>c</sub>, σ<sub>c</sub>²I)</div>
+        <div class="dim">24-dim · reparameterisation trick</div>
+      </div>
+      <div class="varrow" style="height:22px"></div>
+
+      <div class="box c-loss" style="width:230px;border-color:#7c4dff44">
+        <span style="color:#9575cd">D<sub>KL</sub>(z<sub>c</sub> ∥ 𝒩)</span>
+        &nbsp;⟶&nbsp;
+        <span style="color:#ef9a9a">Scene OOD score</span>
+      </div>
+      <div class="varrow" style="height:18px"></div>
+
+      <div class="box c-discrim" style="width:245px">
+        <div class="label">Discriminator D <span class="tag tag-a">ADVERSARIAL</span></div>
+        <div class="dim">FC(24 → 16 → 3) · tries to predict weather from z<sub>c</sub></div>
+        <div style="margin-top:5px;font-size:10px;color:#f44336;line-height:1.5">
+          Gradient reversal layer ↑<br>
+          Encoder learns: z<sub>c</sub> must NOT reveal weather condition<br>
+          → z<sub>c</sub> becomes weather-invariant
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: WEATHER -->
+    <div class="branch">
+      <div class="branch-label bl-w">Weather Branch</div>
+
+      <div class="box c-attn" style="width:245px">
+        <div class="label">Spatial Attention <span class="tag tag-c">CUSTOM</span></div>
+        <div class="dim">MaxPool ⊕ AvgPool → Conv(7×7) → σ</div>
+        <div style="margin-top:4px;font-size:10px;color:#aaa;line-height:1.4">
+          Learns to focus on: sky (fog), windshield (rain streaks),<br>
+          road surface (snow) — suppresses car hood, close lane
+        </div>
+      </div>
+      <div class="varrow"></div>
+
+      <div class="box c-weather" style="width:245px">
+        <div class="label">Conv Block 1 <span class="tag tag-c">CUSTOM</span></div>
+        <div class="dim">512 → 256 ch · 3×3 · BN · ReLU · stride 2</div>
+        <div class="dim" style="margin-top:3px">High-freq texture: rain streaks, blur, haze</div>
+      </div>
+      <div class="varrow"></div>
+
+      <div class="box c-weather" style="width:245px">
+        <div class="label">Channel Attention (SE block) <span class="tag tag-c">CUSTOM</span></div>
+        <div class="dim">Squeeze → Excite · r=16 · rescales channels</div>
+        <div class="dim" style="margin-top:3px">Which feature detectors respond to rain vs snow?</div>
+      </div>
+      <div class="varrow"></div>
+
+      <div class="box c-weather" style="width:245px">
+        <div class="label">Conv Block 2 + FC</div>
+        <div class="dim">256 → 128 ch → <b>μ<sub>w</sub></b> (8-d) &amp; <b>σ<sub>w</sub></b> (8-d)</div>
+      </div>
+      <div class="varrow"></div>
+
+      <div class="box c-lat-w" style="width:210px">
+        <div class="label">z<sub>weather</sub> ~ 𝒩(μ<sub>w</sub>, σ<sub>w</sub>²I)</div>
+        <div class="dim">8-dim · reparameterisation trick</div>
+      </div>
+      <div class="varrow" style="height:22px"></div>
+
+      <div class="box c-loss" style="width:230px;border-color:#ff6d0044">
+        <span style="color:#ffb74d">D<sub>KL</sub>(z<sub>w</sub> ∥ 𝒩)</span>
+        &nbsp;⟶&nbsp;
+        <span style="color:#80deea">Condition OOD score</span>
+      </div>
+      <div class="varrow" style="height:18px"></div>
+
+      <div class="box c-head" style="width:245px">
+        <div class="label">Weather Classification Head</div>
+        <div class="dim">FC(8 → 16 → 3) · softmax · CrossEntropy loss</div>
+        <div style="display:flex;justify-content:center;gap:8px;margin-top:7px">
+          <span style="background:#1a3a1a;color:#4caf50;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:700">Clean</span>
+          <span style="background:#1a2a3a;color:#4fc3f7;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:700">Rain</span>
+          <span style="background:#2a2a3a;color:#ce93d8;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:700">Snow</span>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- end split-row -->
+
+  <!-- MERGE TO DECODER -->
+  <div style="height:44px;position:relative;width:580px;margin-top:14px">
+    <div style="position:absolute;top:0;left:115px;width:2px;height:44px;background:#444"></div>
+    <div style="position:absolute;top:0;right:115px;width:2px;height:44px;background:#444"></div>
+    <div style="position:absolute;top:43px;left:115px;right:115px;height:2px;background:#444"></div>
+    <div style="position:absolute;top:43px;left:50%;width:2px;height:18px;background:#444;transform:translateX(-50%)">
+      <div style="position:absolute;bottom:-6px;left:-4px;border-left:5px solid transparent;border-right:5px solid transparent;border-top:7px solid #666"></div>
+    </div>
+    <div style="position:absolute;top:20px;left:50%;transform:translate(-50%,-50%);font-size:10px;color:#555;white-space:nowrap;background:#0f1117;padding:0 8px">concat [z<sub>content</sub> ⊕ z<sub>weather</sub>] → 32-dim</div>
+  </div>
+
+  <!-- DECODER -->
+  <div class="box c-decoder" style="width:320px;margin-top:14px">
+    <div class="label">Custom Decoder <span class="tag tag-c">CUSTOM</span></div>
+    <div class="dim">FC(32 → 128·7·7) → ConvTranspose ×4 → 3×224×224</div>
+    <div class="dim" style="margin-top:3px">Reconstructs x̂ from both latent vectors jointly</div>
+  </div>
+
+  <div class="varrow" style="height:20px"></div>
+
+  <div class="box c-loss" style="width:480px;padding:10px 18px">
+    <div style="color:#888;font-size:11px;margin-bottom:5px">Total Training Loss</div>
+    <div style="font-size:13px;color:#ddd;font-family:monospace">
+      ℒ = MSE(x,x̂) + β<sub>c</sub>·KL(z<sub>c</sub>) + β<sub>w</sub>·KL(z<sub>w</sub>) + γ·ℒ<sub>CE</sub>(z<sub>w</sub>,y) − λ·ℒ<sub>CE</sub>(D(z<sub>c</sub>),y)
+    </div>
+    <div style="font-size:10px;color:#666;margin-top:5px">
+      Phase 1: only first three terms active (β<sub>w</sub> ≫ β<sub>c</sub> → z<sub>w</sub> collapses to prior) &nbsp;|&nbsp; Phase 2: all five terms active
+    </div>
+  </div>
+
+  <!-- TRAINING PHASES -->
+  <div class="sec">Training Phases</div>
+  <div style="display:flex;gap:18px;justify-content:center">
+    <div class="box" style="background:#0d1f0d;border:1.5px solid #388e3c;width:255px;text-align:left">
+      <div class="label" style="color:#81c784">Phase 1 — Clean Only <span class="phase ph1">~25 epochs</span></div>
+      <div style="font-size:11px;color:#aaa;margin-top:6px;line-height:1.7">
+        • Only clean A2D2 frames<br>
+        • β<sub>w</sub> = 10× β<sub>c</sub> → z<sub>w</sub> → N(0,I), no info<br>
+        • Decoder learns from z<sub>c</sub> alone<br>
+        • No classification or adversarial loss<br>
+        • Builds strong scene representation
+      </div>
+    </div>
+    <div class="box" style="background:#0d0d1f;border:1.5px solid #5c35cc;width:255px;text-align:left">
+      <div class="label" style="color:#9575cd">Phase 2 — Disentanglement <span class="phase ph2">~40 epochs</span></div>
+      <div style="font-size:11px;color:#aaa;margin-top:6px;line-height:1.7">
+        • All 3 types: clean + rain + snow<br>
+        • γ·ℒ<sub>CE</sub> on z<sub>w</sub>: pushes weather into z<sub>w</sub><br>
+        • −λ·ℒ<sub>CE</sub> on z<sub>c</sub>: erases weather from z<sub>c</sub><br>
+        • Decoder uses both z<sub>c</sub> + z<sub>w</sub><br>
+        • Rain frames: z<sub>c</sub> ≈ clean z<sub>c</sub> (same scene)
+      </div>
+    </div>
+    <div class="box" style="background:#1a1a08;border:1.5px solid #f9a825;width:210px;text-align:left">
+      <div class="label" style="color:#fdd835">Phase 3 — Calibration</div>
+      <div style="font-size:11px;color:#aaa;margin-top:6px;line-height:1.7">
+        • Held-out A2D2 cal split<br>
+        • Set τ<sub>c</sub> on D<sub>KL</sub>(z<sub>c</sub>)<br>
+        • Set τ<sub>w</sub> on D<sub>KL</sub>(z<sub>w</sub>)<br>
+        • Produces 4-state thresholds<br>
+        • AUROC computed here
+      </div>
+    </div>
+  </div>
+
+  <!-- 4-STATE TABLE -->
+  <div class="sec" style="margin-top:28px">SOTIF Four-State Diagnostic at Inference</div>
+  <table class="sotif-table">
+    <thead>
+      <tr>
+        <th>D<sub>KL</sub>(z<sub>c</sub>) vs τ<sub>c</sub></th>
+        <th>D<sub>KL</sub>(z<sub>w</sub>) vs τ<sub>w</sub></th>
+        <th>Weather Head</th>
+        <th>SOTIF State</th>
+        <th>Recommended Safety Response</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><span class="ok">Low</span></td>
+        <td><span class="ok">Low</span></td>
+        <td>Clean</td>
+        <td style="color:#4caf50;font-weight:700">NOMINAL</td>
+        <td>No action — scene and condition are familiar</td>
+      </tr>
+      <tr>
+        <td><span class="ok">Low</span></td>
+        <td><span class="hi">High</span></td>
+        <td>Rain / Snow</td>
+        <td style="color:#ff9800;font-weight:700">WEATHER OOD</td>
+        <td>Reduce detection confidence threshold, driver advisory, increase following distance</td>
+      </tr>
+      <tr>
+        <td><span class="hi">High</span></td>
+        <td><span class="ok">Low</span></td>
+        <td>Clean</td>
+        <td style="color:#ef5350;font-weight:700">DOMAIN OOD</td>
+        <td>Scene is outside ODD (highway, rural, new region) — flag ODD exit, consider disengagement</td>
+      </tr>
+      <tr>
+        <td><span class="hi">High</span></td>
+        <td><span class="hi">High</span></td>
+        <td>Rain / Snow</td>
+        <td style="color:#f44336;font-weight:700">DOMAIN + WEATHER OOD</td>
+        <td>Both failure modes simultaneously — strongest safety alert, highest priority response</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- LEGEND -->
+  <div class="legend">
+    <div class="legend-item"><div class="ldot" style="background:#4caf50"></div>Frozen / borrowed (ImageNet ResNet)</div>
+    <div class="legend-item"><div class="ldot" style="background:#9c6eec"></div>Custom architecture (your design)</div>
+    <div class="legend-item"><div class="ldot" style="background:#f44336"></div>Adversarial component (gradient reversal)</div>
+    <div class="legend-item"><div class="ldot" style="background:#fdd835"></div>Calibration &amp; threshold setting</div>
+    <div class="legend-item"><div class="ldot" style="background:#26a69a"></div>Shared backbone (also used by Branch B)</div>
+  </div>
+
+</div>
+</body>
+</html>

@@ -12,6 +12,7 @@ _LAYER_DIMS = {
     "gap":        2048,
     "layer3_2x2": 4096,
     "layer3_gap": 1024,
+    "layer1_2":   None,   # returns (B, 512, 28, 28) spatial map — Branch A input
 }
 
 
@@ -76,7 +77,8 @@ class ResNet50FeatureExtractor(nn.Module):
 
     @property
     def feature_dim(self) -> int:
-        """Output feature dimensionality for the chosen extraction mode."""
+        """Output feature dimensionality for the chosen extraction mode.
+        Returns None for 'layer1_2' since the output is a 4-D spatial tensor."""
         return self._feature_dim
 
     @torch.inference_mode()
@@ -88,7 +90,12 @@ class ResNet50FeatureExtractor(nn.Module):
         x = self.maxpool(x)
 
         x = self.layer1(x)
-        x = self.layer2(x)
+        x = self.layer2(x)   # (B, 512, 28, 28) for 224×224 input
+
+        if self.feature_layer == "layer1_2":
+            # Return full spatial map — used as Branch A VAE input
+            return x          # shape: (B, 512, 28, 28)
+
         x = self.layer3(x)   # (B, 1024, 14, 14) for 224×224 input
 
         if self.feature_layer == "layer3_2x2":
