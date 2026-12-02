@@ -1,0 +1,161 @@
+# =============================================================================
+# Branch A — Disentangled VAE Configuration
+# =============================================================================
+# Paths use {base_workspace} as a placeholder.
+# base_workspace is resolved at runtime by the training script in this order:
+#   1. SOTIF_WORKSPACE env var  (set on Colab or any non-Windows machine)
+#   2. base_workspace value below (Windows default — never needs editing)
+# SOTIF_H5_PATH env var additionally overrides data.h5_path (e.g. local SSD
+# copy on Colab: export SOTIF_H5_PATH=/content/branch_a_features.h5).
+# Never patch this file for different environments — just set env vars.
+# =============================================================================
+
+base_workspace: "D:/SOTIF_supervision_workspace"
+
+experiment:
+  name: branch_a_disentangled_vae
+  mlflow_tracking_uri: "sqlite:///{base_workspace}/mlflow.db"
+  # run_name is auto-generated from phase + timestamp if not set
+  run_name: null
+
+# -----------------------------------------------------------------------------
+# Data
+# -----------------------------------------------------------------------------
+data:
+  h5_path: "{base_workspace}/features/branch_a_features.h5"
+  feature_shape: [512, 28, 28]       # ResNet-50 layers 1+2 spatial map
+
+  # Weather variant labels (must match HDF5 group names and CORRUPTION_FNS keys)
+  variant_labels:
+    clean: 0
+    rain:  1
+    snow:  2
+    fog:   3
+
+  # --------------------------------------------------------------------------
+  # Splits — sequence IDs only; variants controlled per split below
+  # ODD analysis (Qwen2.5-VL, Nov 2026): 12 urban-dry / 7 highway-dry /
+  #   2 rural-dry / 2 highway-wet
+  # --------------------------------------------------------------------------
+  splits:
+
+    train:
+      # 10 urban-dry sequences — nominal ODD, cleanest recordings chosen
+      sequences:
+        - "20180810_142822"   # urban, dry, overcast
+        - "20180925_101535"   # urban, dry, clear
+        - "20180925_112730"   # urban, dry, clear
+        - "20180925_135056"   # urban, dry, clear
+        - "20181008_095521"   # urban, dry, overcast
+        - "20181016_095036"   # urban, dry, clear
+        - "20181016_125231"   # urban, dry, clear
+        - "20181107_132300"   # urban, dry, clear
+        - "20181107_132730"   # urban, dry, clear
+        - "20181107_133258"   # urban, dry, clear (intersection)
+      # Phase 1 uses only clean; Phase 2 adds corruptions (set in training phases)
+      variants_phase1: ["clean"]
+      variants_phase2: ["clean", "rain", "snow", "fog"]
+
+    calibration:
+      # 1 urban-dry sequence — held out from training, used to set P-95 thresholds
+      sequences:
+        - "20180807_145028"   # urban, dry, overcast (mild rain-on-lens degradation)
+      variants: ["clean"]
+
+    weather_ood_test:
+      # 1 urban-dry sequence — same road geometry as train, only weather changes
+      # Evaluated on BOTH clean and corrupted HDF5 variants
+      sequences:
+        - "20180925_124435"   # urban, dry, clear (rain-on-lens degradation present)
+      variants: ["clean", "rain", "snow", "fog"]
+
+    domain_ood_test:
+      # 7 highway-dry + 2 rural-dry — different scene geometry, nominal weather
+      sequences:
+        - "20181016_082154"   # highway, dry, clear
+        - "20181107_133445"   # highway, dry, clear
+        - "20181108_084007"   # highway, dry, overcast
+        - "20181108_091945"   # highway, dry, overcast
+        - "20181108_123750"   # highway, dry, overcast
+        - "20181108_141609"   # highway, dry, clear
+        - "20181204_191844"   # highway, dry, overcast
+        - "20181108_103155"   # rural,   dry, overcast
+        - "20181204_154421"   # rural,   dry, overcast
+      variants: ["clean"]
+
+    combined_ood_test:
+      # 2 highway-wet — both domain shift AND weather shift active simultaneously
+      sequences:
+        - "20181204_135952"   # highway, wet, overcast (rain on lens)
+        - "20181204_170238"   # highway, wet, overcast (rain on lens, reduced vis)
+      variants: ["clean"]    # real wet surface, no additional synthetic corruption
+
+# -----------------------------------------------------------------------------
+# Model Architecture
+# -----------------------------------------------------------------------------
+model:
+  z_content_dim: 24          # weather-invariant latent (content branch)
+  z_weather_dim: 8           # weather-sensitive latent (weather branch)
+  n_weather_classes: 4       # clean=0, rain=1, snow=2, fog=3
+  hidden_channels: [256, 128]  # encoder/decoder conv channels
+  hidden_fc_dim: 256         # FC bottleneck before latent projection
+
+# -----------------------------------------------------------------------------
+# Training — Phase 1 (clean only, build stable reconstruction)
+# -----------------------------------------------------------------------------
+training:
+  phase1:
+    epochs: 25
+    lr: 2.0e-4
+    batch_size: 64
+    beta_c: 0.001          # KL weight on z_content (small — allow content info)
+    beta_w: 1.0            # KL weight on z_weather (large — compress z_weather)
+    lambda_grl: 0.0        # GRL off in Phase 1
+    gamma: 0.0             # weather CE on z_weather off in Phase 1
+    # Optimizer
+    optimizer: adam
+    weight_decay: 1.0e-5
+    # Scheduler
+    lr_scheduler: cosine   # cosine annealing over phase epochs
+    # Validation
+    val_every_n_epochs: 5
+    # Checkpointing
+    save_every_n_epochs: 5
+
+  # ---------------------------------------------------------------------------
+  # Training — Phase 2 (clean + corruptions, activate GRL + weather branch)
+  # ---------------------------------------------------------------------------
+  phase2:
+    epochs: 40
+    lr: 2.0e-4
+    batch_size: 64
+    beta_c: 0.001
+    beta_w: 1.0
+    lambda_grl_max: 1.0    # GRL ramps 0 → lambda_grl_max via Ganin schedule
+    gamma: 1.0             # weight on weather CE loss (z_weather classification)
+    # Ganin lambda schedule: lambda = 2/(1+exp(-10*p)) - 1,  p = epoch/total_epochs
+    grl_schedule: ganin
+    # Corruption sampling: equal probability per variant in each batch
+    corruption_sample_equal: true
+    optimizer: adam
+    weight_decay: 1.0e-5
+    lr_scheduler: cosine
+    val_every_n_epochs: 5
+    save_every_n_epochs: 5
+
+# -----------------------------------------------------------------------------
+# Calibration — Phase 3 (no gradient updates, compute P-95 thresholds)
+# -----------------------------------------------------------------------------
+calibration:
+  percentile: 95           # P-95 of DKL(z_c) and DKL(z_w) on cal sequence
+  # Thresholds written back here after calibration (auto-populated by script)
+  threshold_tau_c: null    # filled by scripts/train_branch_a.py --phase cal
+  threshold_tau_w: null
+
+# -----------------------------------------------------------------------------
+# Checkpoints & Outputs
+# -----------------------------------------------------------------------------
+checkpoints:
+  dir: "{base_workspace}/checkpoints/branch_a"
+  # Saved as: branch_a_phase{1,2}_epoch{N}.pt  and  branch_a_best.pt
+  keep_last_n: 3           # keep only last N checkpoints per phase to save disk
