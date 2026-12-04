@@ -220,7 +220,8 @@ def run_phase1(cfg: dict, resume: str = None) -> Path:
         start_epoch = ckpt.get("epoch", 0)
 
     # Data
-    train_ds = A2D2Dataset.from_config(cfg, split="train", phase=1)
+    _preload = os.environ.get("SOTIF_PRELOAD_RAM", "0") == "1"
+    train_ds = A2D2Dataset.from_config(cfg, split="train", phase=1, preload_to_ram=_preload)
     cal_ds = A2D2Dataset.from_config(cfg, split="calibration", phase=1)
     _nw = int(os.environ.get("SOTIF_NUM_WORKERS", 0))
     train_loader = build_dataloader(train_ds, batch_size=tc["batch_size"], shuffle=True, num_workers=_nw)
