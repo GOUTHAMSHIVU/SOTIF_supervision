@@ -59,12 +59,17 @@ class A2D2Dataset(Dataset):
     """
     Parameters
     ----------
-    h5_path   : path to branch_a_features.h5
-    sequences : list of sequence IDs to include (e.g. ["20180925_101535", ...])
-    variants  : list of variant group names to include; each must be one of
-                ["clean", "rain", "snow", "fog"]
+    h5_path        : path to branch_a_features.h5
+    sequences      : list of sequence IDs to include
+    variants       : list of variant group names; each must be one of
+                     ["clean", "rain", "snow", "fog"]
     variant_labels : dict mapping variant name → integer label
                      default: {"clean":0, "rain":1, "snow":2, "fog":3}
+    preload_to_ram : if True, load ALL features into numpy arrays during __init__.
+                     Eliminates per-sample HDF5 I/O and h5py fork-safety issues.
+                     Requires sufficient system RAM (Phase 2 ≈ 16 GB as float32).
+                     Recommended on JarvisLabs or any machine with ≥ 30 GB RAM.
+                     Set via env var SOTIF_PRELOAD_RAM=1 or pass explicitly.
     """
 
     _DEFAULT_LABELS = {"clean": 0, "rain": 1, "snow": 2, "fog": 3}
@@ -75,11 +80,13 @@ class A2D2Dataset(Dataset):
         sequences: List[str],
         variants: List[str],
         variant_labels: Optional[dict] = None,
+        preload_to_ram: bool = False,
     ):
         self.h5_path = str(h5_path)
         self.sequences = sequences
         self.variants = variants
         self.variant_labels = variant_labels or self._DEFAULT_LABELS
+        self.preload_to_ram = preload_to_ram
 
         # Validate
         for v in variants:
@@ -90,16 +97,25 @@ class A2D2Dataset(Dataset):
                 )
 
         # Build flat index: list of (seq_id, variant, frame_idx) tuples
-        # This is done by reading frame counts from HDF5 (not the actual data)
+        # Also loads data into RAM if preload_to_ram=True
         self._index: List[tuple] = []
+        # RAM cache: filled only when preload_to_ram=True
+        # _ram_features: np.ndarray shape (N, 512, 28, 28) float32
+        # _ram_labels:   np.ndarray shape (N,) int64
+        self._ram_features: Optional[np.ndarray] = None
+        self._ram_labels: Optional[np.ndarray] = None
         self._build_index()
 
-        # HDF5 file handle — opened lazily in each worker process
+        # HDF5 file handle — opened lazily in each worker process (non-preload mode)
         self._h5: Optional[h5py.File] = None
 
     def _build_index(self) -> None:
-        """Read frame counts from HDF5 and build (seq, variant, idx) index."""
+        """Read frame counts from HDF5, build (seq, variant, idx) index.
+        If preload_to_ram=True, also loads all feature arrays into RAM."""
+        import time as _time
         with h5py.File(self.h5_path, "r") as f:
+            # First pass: count frames to pre-allocate if preloading
+            counts = []
             for seq_id in self.sequences:
                 if seq_id not in f:
                     raise KeyError(
@@ -113,12 +129,43 @@ class A2D2Dataset(Dataset):
                             f"'{seq_id}'. "
                             "Re-run feature extraction with this variant."
                         )
-                    n_frames = f[seq_id][variant]["features"].shape[0]
-                    for i in range(n_frames):
-                        self._index.append((seq_id, variant, i))
+                    n = f[seq_id][variant]["features"].shape[0]
+                    counts.append((seq_id, variant, n))
+
+            total = sum(c[2] for c in counts)
+            for seq_id, variant, n in counts:
+                label = self.variant_labels[variant]
+                for i in range(n):
+                    self._index.append((seq_id, variant, i))
+
+            if self.preload_to_ram:
+                feat_shape = f[counts[0][0]][counts[0][1]]["features"].shape[1:]
+                print(
+                    f"[A2D2Dataset] Preloading {total:,} frames "
+                    f"{feat_shape} → RAM  (~{total * np.prod(feat_shape) * 4 / 1024**3:.1f} GB as float32) ...",
+                    flush=True,
+                )
+                t0 = _time.time()
+                self._ram_features = np.empty(
+                    (total, *feat_shape), dtype=np.float32
+                )
+                self._ram_labels = np.empty(total, dtype=np.int64)
+                cursor = 0
+                for seq_id, variant, n in counts:
+                    label = self.variant_labels[variant]
+                    chunk = f[seq_id][variant]["features"][:]  # (n, 512, 28, 28) float16
+                    self._ram_features[cursor:cursor + n] = chunk.astype(np.float32)
+                    self._ram_labels[cursor:cursor + n] = label
+                    cursor += n
+                elapsed = _time.time() - t0
+                print(
+                    f"[A2D2Dataset] Preload complete in {elapsed:.1f}s  "
+                    f"({self._ram_features.nbytes / 1024**3:.1f} GB used)",
+                    flush=True,
+                )
 
     def _open_h5(self) -> None:
-        """Open HDF5 file lazily — called once per worker process."""
+        """Open HDF5 file lazily — called once per worker process (non-preload mode)."""
         if self._h5 is None:
             self._h5 = h5py.File(self.h5_path, "r")
 
@@ -132,14 +179,16 @@ class A2D2Dataset(Dataset):
         feature : float32 tensor of shape (512, 28, 28)
         label   : int tensor, weather label (0=clean, 1=rain, 2=snow, 3=fog)
         """
-        self._open_h5()
-        seq_id, variant, frame_idx = self._index[idx]
-
-        # Read single frame — HDF5 returns numpy float16
-        feat_np = self._h5[seq_id][variant]["features"][frame_idx]  # (512, 28, 28)
-
-        feature = torch.from_numpy(feat_np.astype(np.float32))
-        label = torch.tensor(self.variant_labels[variant], dtype=torch.long)
+        if self.preload_to_ram:
+            # Zero-copy: torch.from_numpy shares memory with the RAM array
+            feature = torch.from_numpy(self._ram_features[idx])
+            label = torch.tensor(int(self._ram_labels[idx]), dtype=torch.long)
+        else:
+            self._open_h5()
+            seq_id, variant, frame_idx = self._index[idx]
+            feat_np = self._h5[seq_id][variant]["features"][frame_idx]
+            feature = torch.from_numpy(feat_np.astype(np.float32))
+            label = torch.tensor(self.variant_labels[variant], dtype=torch.long)
         return feature, label
 
     def __repr__(self) -> str:
@@ -160,6 +209,7 @@ class A2D2Dataset(Dataset):
         cfg: dict,
         split: str,
         phase: int = 1,
+        preload_to_ram: bool = False,
     ) -> "A2D2Dataset":
         """
         Build a dataset from the branch_a.yaml config dict.
@@ -193,6 +243,7 @@ class A2D2Dataset(Dataset):
             sequences=sequences,
             variants=variants,
             variant_labels=variant_labels,
+            preload_to_ram=preload_to_ram,
         )
 
 

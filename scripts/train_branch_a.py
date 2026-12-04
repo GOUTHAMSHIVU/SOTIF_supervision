@@ -106,6 +106,9 @@ def save_checkpoint(
     loss: float,
     cfg: dict,
     tag: str = "",
+    scheduler=None,
+    best_val_loss: float = float("inf"),
+    es_no_improve: int = 0,
 ) -> Path:
     ckpt_dir = Path(cfg["checkpoints"]["dir"])
     ckpt_dir.mkdir(parents=True, exist_ok=True)
@@ -115,14 +118,20 @@ def save_checkpoint(
         name += f"_{tag}"
     path = ckpt_dir / f"{name}.pt"
 
-    torch.save({
-        "epoch":      epoch,
-        "phase":      phase,
-        "loss":       loss,
-        "model":      model.state_dict(),
-        "optimizer":  optimizer.state_dict(),
-        "config":     cfg,
-    }, path)
+    payload = {
+        "epoch":          epoch,
+        "phase":          phase,
+        "loss":           loss,
+        "best_val_loss":  best_val_loss,
+        "es_no_improve":  es_no_improve,
+        "model":          model.state_dict(),
+        "optimizer":      optimizer.state_dict(),
+        "config":         cfg,
+    }
+    if scheduler is not None:
+        payload["scheduler"] = scheduler.state_dict()
+
+    torch.save(payload, path)
     return path
 
 
@@ -352,14 +361,32 @@ def run_phase2(cfg: dict, resume: str) -> Path:
         optimizer, T_max=tc["epochs"]
     )
 
-    # Load Phase 1 weights only — do NOT restore optimizer state.
-    # Phase 1 cosine scheduler decays LR to ~0 by epoch 25; inheriting that
-    # dead optimizer would freeze all Phase 2 updates. Fresh optimizer at lr=2e-4.
-    load_checkpoint(resume, model)
-    start_epoch = 0
+    # Detect whether we are starting Phase 2 from a Phase 1 checkpoint
+    # (weights only, fresh optimizer) or resuming a mid-run Phase 2 checkpoint
+    # (full state restore including optimizer, scheduler, early-stop counter).
+    _ckpt_meta = torch.load(resume, map_location="cpu")
+    _ckpt_phase = _ckpt_meta.get("phase", 1)
+    del _ckpt_meta
+
+    if _ckpt_phase == 1:
+        # Phase 1 → Phase 2 initialisation: load weights only.
+        # Phase 1 cosine scheduler decays LR to ~0 by epoch 25; inheriting that
+        # dead optimizer would freeze all Phase 2 updates. Fresh optimizer at lr=2e-4.
+        print(f"[Phase 2] Starting fresh from Phase 1 checkpoint: {resume}", flush=True)
+        load_checkpoint(resume, model)
+        start_epoch = 0
+    else:
+        # Phase 2 → Phase 2 mid-run resume: restore full training state.
+        print(f"[Phase 2] Resuming Phase 2 from checkpoint: {resume}", flush=True)
+        ckpt = load_checkpoint(resume, model, optimizer)
+        start_epoch = ckpt.get("epoch", 0)
+        if "scheduler" in ckpt:
+            scheduler.load_state_dict(ckpt["scheduler"])
+            print(f"  Scheduler state restored (last_epoch={scheduler.last_epoch})", flush=True)
 
     # Data — Phase 2 includes all 4 variants
-    train_ds = A2D2Dataset.from_config(cfg, split="train", phase=2)
+    _preload = os.environ.get("SOTIF_PRELOAD_RAM", "0") == "1"
+    train_ds = A2D2Dataset.from_config(cfg, split="train", phase=2, preload_to_ram=_preload)
     cal_ds = A2D2Dataset.from_config(cfg, split="calibration", phase=1)
     _nw = int(os.environ.get("SOTIF_NUM_WORKERS", 0))
     train_loader = build_dataloader(train_ds, batch_size=tc["batch_size"], shuffle=True, num_workers=_nw)
@@ -373,10 +400,17 @@ def run_phase2(cfg: dict, resume: str) -> Path:
         run_name=f"phase2_gamma{tc['gamma']}_lammax{tc['lambda_grl_max']}",
     )
 
-    best_val_loss = float("inf")
+    # Restore early-stopping state and best val loss from checkpoint if resuming
+    _resumed_ckpt = torch.load(resume, map_location="cpu") if resume and _ckpt_phase == 2 else {}
+    best_val_loss = _resumed_ckpt.get("best_val_loss", float("inf"))
     best_ckpt_path = None
     ckpt_dir = Path(cfg["checkpoints"]["dir"])
     keep_last = cfg["checkpoints"].get("keep_last_n", 3)
+    # Early stopping — counts consecutive val checks with no improvement
+    _es_patience = tc.get("early_stopping_patience", None)
+    _es_no_improve = _resumed_ckpt.get("es_no_improve", 0)
+    if _es_no_improve > 0:
+        print(f"[Phase 2] Restored early-stop counter: {_es_no_improve}/{_es_patience}", flush=True)
 
     with tracker:
         tracker.log_params({
@@ -390,6 +424,7 @@ def run_phase2(cfg: dict, resume: str) -> Path:
             "gamma": tc["gamma"],
             "lambda_grl_max": tc["lambda_grl_max"],
             "n_train_frames": len(train_ds),
+            "early_stopping_patience": _es_patience,
         })
 
         _log_every = 500
@@ -452,6 +487,10 @@ def run_phase2(cfg: dict, resume: str) -> Path:
             avg_losses = {k: v / n_batches for k, v in epoch_losses.items()}
             avg_losses["disc/accuracy"] = float(np.mean(disc_accs))
             avg_losses["grl/lambda"] = lam
+            # Log unweighted KL values for interpretability across beta changes
+            avg_losses["diag/kl_weather_raw"] = avg_losses["loss/kl_weather"] / tc["beta_w"]
+            avg_losses["diag/kl_content_raw"] = avg_losses["loss/kl_content"] / tc["beta_c"]
+            avg_losses["diag/weather_ce_raw"] = avg_losses.get("loss/weather_ce", 0.0) / max(tc["gamma"], 1e-8)
 
             if (epoch + 1) % tc["val_every_n_epochs"] == 0:
                 val_metrics = validate(model, val_loader, device, tc, phase=2)
@@ -460,13 +499,34 @@ def run_phase2(cfg: dict, resume: str) -> Path:
 
                 if val_loss < best_val_loss:
                     best_val_loss = val_loss
+                    _es_no_improve = 0
                     best_ckpt_path = save_checkpoint(
-                        model, optimizer, epoch + 1, 2, val_loss, cfg, tag="best"
+                        model, optimizer, epoch + 1, 2, val_loss, cfg, tag="best",
+                        scheduler=scheduler, best_val_loss=best_val_loss, es_no_improve=0,
                     )
                     print(f"  [BEST] Epoch {epoch+1}  val_loss={val_loss:.5f}  → {best_ckpt_path.name}", flush=True)
+                else:
+                    _es_no_improve += 1
+                    print(
+                        f"  [ES]   No improvement for {_es_no_improve}/{_es_patience or '∞'} val checks"
+                        f"  (best={best_val_loss:.5f}  now={val_loss:.5f})",
+                        flush=True,
+                    )
+                    if _es_patience is not None and _es_no_improve >= _es_patience:
+                        print(
+                            f"\n[P2] Early stopping triggered at epoch {epoch+1}  "
+                            f"(no val improvement for {_es_patience} consecutive checks = "
+                            f"{_es_patience * tc['val_every_n_epochs']} epochs).",
+                            flush=True,
+                        )
+                        tracker.log_metrics({"early_stop_epoch": epoch + 1}, step=epoch + 1)
+                        break
 
             if (epoch + 1) % tc["save_every_n_epochs"] == 0:
-                save_checkpoint(model, optimizer, epoch + 1, 2, avg_losses["loss/total"], cfg)
+                save_checkpoint(
+                    model, optimizer, epoch + 1, 2, avg_losses["loss/total"], cfg,
+                    scheduler=scheduler, best_val_loss=best_val_loss, es_no_improve=_es_no_improve,
+                )
                 rotate_checkpoints(ckpt_dir, phase=2, keep_last=keep_last)
 
             tracker.log_metrics(avg_losses, step=epoch + 1)
@@ -475,7 +535,9 @@ def run_phase2(cfg: dict, resume: str) -> Path:
                 f"recon={avg_losses['loss/recon_mse']:.5f}  "
                 f"disc_acc={avg_losses['disc/accuracy']:.3f}  "
                 f"grl_lam={lam:.3f}  "
-                f"total={avg_losses['loss/total']:.5f}",
+                f"total={avg_losses['loss/total']:.5f}  "
+                f"kl_w={avg_losses['diag/kl_weather_raw']:.3f}  "
+                f"kl_c={avg_losses['diag/kl_content_raw']:.3f}  ",
                 flush=True,
             )
 

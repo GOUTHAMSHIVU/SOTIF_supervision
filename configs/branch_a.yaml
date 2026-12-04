@@ -130,9 +130,23 @@ training:
     lr: 2.0e-4
     batch_size: 64
     beta_c: 0.001
-    beta_w: 1.0
+    # beta_w REDUCED from 1.0 → 0.001 (same as beta_c).
+    # Rationale: high beta_w (1.0) penalises z_weather for deviating from the
+    # prior N(0,1), squeezing all variants (clean/rain/snow/fog) to the same
+    # point → no DKL separation. Lowering beta_w lets z_weather form distinct
+    # clusters per weather class. Empirical evidence: Run v1 showed DKL(z_weather)
+    # mean 1.96–1.99 across all variants — complete overlap, threshold unusable.
+    # Feature-level check confirmed corruptions ARE visible to ResNet (MAD 0.38–0.50),
+    # so the failure was in training, not feature extraction.
+    beta_w: 0.001
     lambda_grl_max: 1.0    # GRL ramps 0 → lambda_grl_max via Ganin schedule
-    gamma: 1.0             # weight on weather CE loss (z_weather classification)
+    # gamma INCREASED from 1.0 → 5.0.
+    # Rationale: weather CE loss must dominate over the weak beta_w penalty to
+    # pull z_weather toward class-specific regions. With beta_w=0.001, the CE
+    # signal (gamma) is the primary force shaping z_weather. gamma=5.0 ensures
+    # the classifier supervision is strong enough to form 4 distinct clusters
+    # (CLEAR / RAIN / SNOW / FOG) rather than collapsing to the prior.
+    gamma: 5.0             # weight on weather CE loss (z_weather classification)
     # Ganin lambda schedule: lambda = 2/(1+exp(-10*p)) - 1,  p = epoch/total_epochs
     grl_schedule: ganin
     # Corruption sampling: equal probability per variant in each batch
@@ -141,7 +155,12 @@ training:
     weight_decay: 1.0e-5
     lr_scheduler: cosine
     val_every_n_epochs: 5
-    save_every_n_epochs: 5
+    save_every_n_epochs: 1  # save every epoch — prevents losing more than 1 epoch on session timeout
+    # Early stopping: halt if val loss does not improve for this many consecutive
+    # validation checks. With val_every_n_epochs=5, patience=4 means 20 epochs
+    # without improvement before stopping (saves up to ~12 hours of GPU time).
+    # Set to null to disable and always run all epochs.
+    early_stopping_patience: 4
 
 # -----------------------------------------------------------------------------
 # Calibration — Phase 3 (no gradient updates, compute P-95 thresholds)
